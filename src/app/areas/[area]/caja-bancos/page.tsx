@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 
 type Ingreso = {
-  id: number;
+  id: string;
   fecha: string;
   tipo: string;
   origen: string;
@@ -12,10 +12,11 @@ type Ingreso = {
   monto: number;
   referencia: string;
   observaciones: string;
+  cuentaId?: string | null;
 };
 
 type Egreso = {
-  id: number;
+  id: string;
   fecha: string;
   tipo: string;
   concepto: string;
@@ -26,10 +27,11 @@ type Egreso = {
   estado: "Pendiente" | "Aprobado" | "Pagado" | "Rechazado";
   referencia: string;
   observaciones: string;
+  cuentaId?: string | null;
 };
 
 type Arqueo = {
-  id: number;
+  id: string;
   caja: string;
   fechaApertura: string;
   responsableApertura: string;
@@ -43,7 +45,7 @@ type Arqueo = {
 };
 
 type CuentaBancaria = {
-  id: number;
+  id: string;
   banco: string;
   nombre: string;
   tipo: string;
@@ -54,8 +56,8 @@ type CuentaBancaria = {
 };
 
 type MovimientoBancario = {
-  id: number;
-  cuentaId: number;
+  id: string;
+  cuentaId: string;
   fecha: string;
   tipo: "Depósito" | "Retiro";
   concepto: string;
@@ -194,7 +196,7 @@ export default function CajaBancosPage() {
     }
 
     const nuevoIngreso: Ingreso = {
-      id: Date.now(),
+      id: String(Date.now()),
       ...formularioIngreso,
       monto: Number(formularioIngreso.monto),
     };
@@ -228,7 +230,7 @@ export default function CajaBancosPage() {
     }
 
     const nuevoEgreso: Egreso = {
-      id: Date.now(),
+      id: String(Date.now()),
       ...formularioEgreso,
       monto: Number(formularioEgreso.monto),
       estado:
@@ -254,7 +256,7 @@ export default function CajaBancosPage() {
     alert("Egreso registrado correctamente.");
   }
 
-  function cambiarEstadoEgreso(id: number, estado: Egreso["estado"]) {
+  function cambiarEstadoEgreso(id: string, estado: Egreso["estado"]) {
     setEgresos((actuales) =>
       actuales.map((egreso) =>
         egreso.id === id ? { ...egreso, estado } : egreso
@@ -286,7 +288,7 @@ export default function CajaBancosPage() {
     }
 
     const nuevoArqueo: Arqueo = {
-      id: Date.now(),
+      id: String(Date.now()),
       caja: formularioApertura.caja,
       fechaApertura: formularioApertura.fecha,
       responsableApertura: formularioApertura.responsable,
@@ -310,7 +312,8 @@ export default function CajaBancosPage() {
     const ingresosCaja = ingresos
       .filter(
         (ingreso) =>
-          ingreso.destino === arqueo.caja && ingreso.id > arqueo.id
+          ingreso.destino === arqueo.caja &&
+          ingreso.fecha >= arqueo.fechaApertura
       )
       .reduce((total, ingreso) => total + ingreso.monto, 0);
 
@@ -319,7 +322,7 @@ export default function CajaBancosPage() {
         (egreso) =>
           egreso.destino === arqueo.caja &&
           egreso.estado === "Pagado" &&
-          egreso.id > arqueo.id
+          egreso.fecha >= arqueo.fechaApertura
       )
       .reduce((total, egreso) => total + egreso.monto, 0);
 
@@ -379,7 +382,7 @@ export default function CajaBancosPage() {
     }
 
     const nuevaCuenta: CuentaBancaria = {
-      id: Date.now(),
+      id: String(Date.now()),
       ...formularioCuenta,
       saldoInicial: Number(formularioCuenta.saldoInicial),
       estado: "Activa",
@@ -399,7 +402,7 @@ export default function CajaBancosPage() {
     alert("Cuenta bancaria registrada correctamente.");
   }
 
-  function obtenerSaldoCuenta(cuentaId: number) {
+  function obtenerSaldoCuenta(cuentaId: string) {
     const cuenta = cuentas.find((item) => item.id === cuentaId);
 
     if (!cuenta) return 0;
@@ -425,7 +428,7 @@ export default function CajaBancosPage() {
     e.preventDefault();
 
     const cuenta = cuentas.find(
-      (item) => item.id === Number(formularioMovimiento.cuentaId)
+      (item) => item.id === formularioMovimiento.cuentaId
     );
 
     if (!cuenta || cuenta.estado !== "Activa") {
@@ -451,7 +454,7 @@ export default function CajaBancosPage() {
     }
 
     const nuevoMovimiento: MovimientoBancario = {
-      id: Date.now(),
+      id: String(Date.now()),
       cuentaId: cuenta.id,
       fecha: formularioMovimiento.fecha,
       tipo: formularioMovimiento.tipo,
@@ -475,7 +478,7 @@ export default function CajaBancosPage() {
     alert("Movimiento bancario registrado correctamente.");
   }
 
-  function cambiarEstadoCuenta(id: number) {
+  function cambiarEstadoCuenta(id: string) {
     setCuentas((actuales) =>
       actuales.map((cuenta) =>
         cuenta.id === id
@@ -490,7 +493,7 @@ export default function CajaBancosPage() {
 
   const movimientos = [
     ...ingresos.map((ingreso) => ({
-      id: ingreso.id,
+      id: `ingreso-${ingreso.id}`,
       fecha: ingreso.fecha,
       tipo: "Ingreso",
       concepto: ingreso.tipo,
@@ -500,7 +503,7 @@ export default function CajaBancosPage() {
       estado: "Registrado",
     })),
     ...egresos.map((egreso) => ({
-      id: egreso.id,
+      id: `egreso-${egreso.id}`,
       fecha: egreso.fecha,
       tipo: "Egreso",
       concepto: egreso.concepto,
@@ -509,7 +512,7 @@ export default function CajaBancosPage() {
       monto: egreso.monto,
       estado: egreso.estado,
     })),
-  ].sort((a, b) => b.id - a.id);
+  ].sort((a, b) => b.fecha.localeCompare(a.fecha));
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 md:p-8">
@@ -1465,7 +1468,7 @@ export default function CajaBancosPage() {
                           onClick={() => {
                             setFormularioMovimiento({
                               ...formularioMovimiento,
-                              cuentaId: String(cuenta.id),
+                              cuentaId: cuenta.id,
                               tipo: "Depósito",
                             });
                             document
@@ -1483,7 +1486,7 @@ export default function CajaBancosPage() {
                           onClick={() => {
                             setFormularioMovimiento({
                               ...formularioMovimiento,
-                              cuentaId: String(cuenta.id),
+                              cuentaId: cuenta.id,
                               tipo: "Retiro",
                             });
                             document
@@ -1539,7 +1542,7 @@ export default function CajaBancosPage() {
                             .map((cuenta) => (
                               <option
                                 key={cuenta.id}
-                                value={String(cuenta.id)}
+                                value={cuenta.id}
                               >
                                 {cuenta.banco} - {cuenta.nombre} (
                                 {cuenta.moneda})
@@ -1793,7 +1796,7 @@ function TablaMovimientos({
   movimientos,
 }: {
   movimientos: {
-    id: number;
+    id: string;
     fecha: string;
     tipo: string;
     concepto: string;

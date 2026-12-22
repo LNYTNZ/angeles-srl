@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -20,8 +19,9 @@ model CuentaBancaria {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  ingresos Ingreso[]
-  egresos  Egreso[]
+  ingresos    Ingreso[]
+  egresos     Egreso[]
+  movimientos MovimientoBancario[]
 }
 
 model Ingreso {
@@ -50,6 +50,7 @@ model Egreso {
   responsable   String
   destino       String
   monto         Decimal  @db.Decimal(14, 2)
+  autorizacion  String   @default("Directo")
   estado        String   @default("Pagado")
   referencia    String?
   observaciones String?
@@ -65,17 +66,34 @@ model Egreso {
 }
 
 model ArqueoCaja {
-  id             String    @id @default(cuid())
-  caja           String
-  fechaApertura  DateTime  @default(now())
-  fechaCierre    DateTime?
-  saldoInicial   Decimal   @db.Decimal(14, 2)
-  saldoEsperado  Decimal?  @db.Decimal(14, 2)
-  dineroContado  Decimal?  @db.Decimal(14, 2)
-  diferencia     Decimal?  @db.Decimal(14, 2)
-  estado         String    @default("Abierta")
-  createdAt      DateTime  @default(now())
+  id                  String    @id @default(cuid())
+  caja                String
+  fechaApertura       DateTime  @default(now())
+  responsableApertura String
+  fechaCierre         DateTime?
+  responsableCierre   String?
+  saldoInicial        Decimal   @db.Decimal(14, 2)
+  saldoEsperado       Decimal?  @db.Decimal(14, 2)
+  dineroContado       Decimal?  @db.Decimal(14, 2)
+  diferencia          Decimal?  @db.Decimal(14, 2)
+  estado              String    @default("Abierto")
+  createdAt           DateTime  @default(now())
 
   @@index([fechaApertura])
   @@index([estado])
+}
+
+model MovimientoBancario {
+  id        String   @id @default(cuid())
+  cuentaId  String
+  fecha     DateTime
+  tipo      String
+  concepto  String
+  monto     Decimal  @db.Decimal(14, 2)
+  createdAt DateTime @default(now())
+
+  cuenta CuentaBancaria @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
+
+  @@index([fecha])
+  @@index([cuentaId])
 }
