@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -6,14 +7,22 @@ const areas: Record<
   {
     nombre: string;
     descripcion: string;
-    modulos: { nombre: string; descripcion: string }[];
+    modulos: {
+      nombre: string;
+      descripcion: string;
+      ruta?: string;
+    }[];
   }
 > = {
   "administracion-finanzas": {
     nombre: "Administración y Finanzas",
     descripcion: "Control administrativo, financiero y económico de ÁNGELES S.R.L.",
     modulos: [
-      { nombre: "Caja y bancos", descripcion: "Control de disponibilidades y movimientos de dinero." },
+      {
+        nombre: "Caja y bancos",
+        descripcion: "Control de disponibilidades y movimientos de dinero.",
+        ruta: "caja-bancos",
+      },
       { nombre: "Ingresos y egresos", descripcion: "Registro y seguimiento de operaciones económicas." },
       { nombre: "Cuentas por cobrar y pagar", descripcion: "Seguimiento de obligaciones y cobros." },
       { nombre: "Informes financieros", descripcion: "Consulta de resultados e información financiera." },
@@ -121,30 +130,46 @@ export default async function AreaPage({
       </div>
 
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-        {informacion.modulos.map((modulo, index) => (
-          <div
-            key={modulo.nombre}
-            className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm transition hover:border-[#b6a16d] hover:shadow-md"
-          >
-            <span className="text-xs font-semibold tracking-widest text-[#b39b65]">
-              MÓDULO {String(index + 1).padStart(2, "0")}
-            </span>
-
-            <h3 className="mt-5 text-base font-semibold text-[#1b3445]">
-              {modulo.nombre}
-            </h3>
-
-            <p className="mt-2 min-h-[48px] text-sm leading-6 text-slate-500">
-              {modulo.descripcion}
-            </p>
-
-            <div className="mt-5 border-t border-slate-100 pt-4">
-              <span className="text-xs font-medium text-slate-400">
-                Próximamente disponible
+        {informacion.modulos.map((modulo, index) => {
+          const contenido = (
+            <>
+              <span className="text-xs font-semibold tracking-widest text-[#b39b65]">
+                MÓDULO {String(index + 1).padStart(2, "0")}
               </span>
+
+              <h3 className="mt-5 text-base font-semibold text-[#1b3445]">
+                {modulo.nombre}
+              </h3>
+
+              <p className="mt-2 min-h-[48px] text-sm leading-6 text-slate-500">
+                {modulo.descripcion}
+              </p>
+
+              <div className="mt-5 border-t border-slate-100 pt-4">
+                <span className="text-xs font-medium text-slate-400">
+                  {modulo.ruta ? "Abrir módulo →" : "Próximamente disponible"}
+                </span>
+              </div>
+            </>
+          );
+
+          const clases =
+            "block rounded-lg border border-slate-200 bg-white p-6 shadow-sm transition hover:border-[#b6a16d] hover:shadow-md";
+
+          return modulo.ruta ? (
+            <Link
+              key={modulo.nombre}
+              href={`/areas/${area}/${modulo.ruta}`}
+              className={clases}
+            >
+              {contenido}
+            </Link>
+          ) : (
+            <div key={modulo.nombre} className={clases}>
+              {contenido}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </main>
   );
