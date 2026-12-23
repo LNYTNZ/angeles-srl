@@ -1,4 +1,3 @@
-
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -6,7 +5,6 @@ export async function GET() {
   try {
     const ingresos = await prisma.ingreso.findMany({
       orderBy: { fecha: "desc" },
-      include: { cuenta: true },
     });
 
     return NextResponse.json(
@@ -50,9 +48,12 @@ export async function POST(request: NextRequest) {
     if (
       typeof fecha !== "string" ||
       !Number.isFinite(Date.parse(fecha)) ||
-      typeof tipo !== "string" || !tipo.trim() ||
-      typeof origen !== "string" || !origen.trim() ||
-      typeof destino !== "string" || !destino.trim() ||
+      typeof tipo !== "string" ||
+      !tipo.trim() ||
+      typeof origen !== "string" ||
+      !origen.trim() ||
+      typeof destino !== "string" ||
+      !destino.trim() ||
       typeof monto !== "number" ||
       !Number.isFinite(monto) ||
       monto <= 0
@@ -63,42 +64,76 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (cuentaId !== undefined && cuentaId !== null) {
-      if (typeof cuentaId !== "string" || !cuentaId.trim()) {
-        return NextResponse.json(
-          { mensaje: "La cuenta bancaria no es válida." },
-          { status: 400 }
-        );
-      }
+    const esBancario = destino.trim() === "Cuenta bancaria";
 
-      const cuenta = await prisma.cuentaBancaria.findUnique({
-        where: { id: cuentaId },
-      });
-
-      if (!cuenta || !cuenta.activa) {
-        return NextResponse.json(
-          { mensaje: "La cuenta bancaria no existe o está inactiva." },
-          { status: 400 }
-        );
-      }
+    if (
+      esBancario &&
+      (typeof cuentaId !== "string" || !cuentaId.trim())
+    ) {
+      return NextResponse.json(
+        { mensaje: "Debes seleccionar la cuenta bancaria de destino." },
+        { status: 400 }
+      );
     }
 
-    const ingreso = await prisma.ingreso.create({
-      data: {
-        fecha: new Date(fecha),
-        tipo: tipo.trim(),
-        origen: origen.trim(),
-        destino: destino.trim(),
-        monto,
-        referencia:
-          typeof referencia === "string" ? referencia.trim() || null : null,
-        observaciones:
-          typeof observaciones === "string"
-            ? observaciones.trim() || null
-            : null,
-        cuentaId: cuentaId ?? null,
+    if (
+      cuentaId !== undefined &&
+      cuentaId !== null &&
+      (typeof cuentaId !== "string" || !cuentaId.trim())
+    ) {
+      return NextResponse.json(
+        { mensaje: "La cuenta bancaria no es válida." },
+        { status: 400 }
+      );
+    }
+
+    const ingreso = await prisma.$transaction(
+      async (tx) => {
+        if (esBancario) {
+          const cuenta = await tx.cuentaBancaria.findUnique({
+            where: { id: cuentaId },
+          });
+
+          if (!cuenta || !cuenta.activa) {
+            throw new Error("CUENTA_NO_DISPONIBLE");
+          }
+        }
+
+        const nuevoIngreso = await tx.ingreso.create({
+          data: {
+            fecha: new Date(fecha),
+            tipo: tipo.trim(),
+            origen: origen.trim(),
+            destino: destino.trim(),
+            monto,
+            referencia:
+              typeof referencia === "string"
+                ? referencia.trim() || null
+                : null,
+            observaciones:
+              typeof observaciones === "string"
+                ? observaciones.trim() || null
+                : null,
+            cuentaId: esBancario ? cuentaId : null,
+          },
+        });
+
+        if (esBancario) {
+          await tx.movimientoBancario.create({
+            data: {
+              cuentaId,
+              fecha: new Date(fecha),
+              tipo: "Depósito",
+              concepto: `Ingreso: ${tipo.trim()} - ${origen.trim()}`,
+              monto,
+            },
+          });
+        }
+
+        return nuevoIngreso;
       },
-    });
+      { isolationLevel: "Serializable" }
+    );
 
     return NextResponse.json(
       {
@@ -115,6 +150,13 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof Error && error.message === "CUENTA_NO_DISPONIBLE") {
+      return NextResponse.json(
+        { mensaje: "La cuenta bancaria no existe o está inactiva." },
+        { status: 400 }
+      );
+    }
+
     console.error("Error al registrar ingreso:", error);
 
     return NextResponse.json(

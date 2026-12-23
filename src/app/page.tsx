@@ -1,4 +1,6 @@
+
 import Link from "next/link";
+import LogoutButton from "@/components/logout-button";
 
 const areas = [
   {
@@ -97,7 +99,9 @@ export default function Home() {
           </div>
 
           <div className="mt-auto border-t border-white/10 px-7 py-6">
-            <p className="text-xs font-medium text-white">Administrador General</p>
+            <p className="text-xs font-medium text-white">
+              Administrador General
+            </p>
             <p className="mt-1 text-[11px] text-slate-400">
               Sistema de gestión empresarial
             </p>
@@ -115,13 +119,17 @@ export default function Home() {
               </h1>
             </div>
 
-            <div className="text-right">
-              <p className="text-sm font-medium text-[#263b4a]">
-                Administrador General
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Vista general del sistema
-              </p>
+            <div className="flex flex-wrap items-center gap-5">
+              <div className="text-right">
+                <p className="text-sm font-medium text-[#263b4a]">
+                  Administrador General
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Vista general del sistema
+                </p>
+              </div>
+
+              <LogoutButton />
             </div>
           </header>
 
@@ -220,7 +228,7 @@ export default function Home() {
             </div>
 
             <footer className="mt-12 border-t border-slate-200 py-5 text-center text-xs text-slate-400">
-              ÁNGELES S.R.L. · Sistema integral de gestión empresarial
+              ÁNGELES S.R.L. © Sistema integral de gestión empresarial
             </footer>
           </div>
         </section>

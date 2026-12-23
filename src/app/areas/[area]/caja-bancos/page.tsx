@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Ingreso = {
   id: string;
@@ -24,7 +24,7 @@ type Egreso = {
   destino: string;
   monto: number;
   autorizacion: string;
-  estado: "Pendiente" | "Aprobado" | "Pagado" | "Rechazado";
+  estado: string;
   referencia: string;
   observaciones: string;
   cuentaId?: string | null;
@@ -35,13 +35,13 @@ type Arqueo = {
   caja: string;
   fechaApertura: string;
   responsableApertura: string;
+  fechaCierre?: string | null;
+  responsableCierre?: string | null;
   saldoInicial: number;
-  fechaCierre?: string;
-  responsableCierre?: string;
-  saldoEsperado?: number;
-  dineroContado?: number;
-  diferencia?: number;
-  estado: "Abierto" | "Cerrado";
+  saldoEsperado?: number | null;
+  dineroContado?: number | null;
+  diferencia?: number | null;
+  estado: string;
 };
 
 type CuentaBancaria = {
@@ -50,764 +50,620 @@ type CuentaBancaria = {
   nombre: string;
   tipo: string;
   titular: string;
-  moneda: "BOB" | "USD";
+  moneda: string;
   saldoInicial: number;
-  estado: "Activa" | "Inactiva";
+  activa: boolean;
+  estado: string;
 };
 
 type MovimientoBancario = {
   id: string;
   cuentaId: string;
+  cuenta: string;
+  banco: string;
   fecha: string;
-  tipo: "Depósito" | "Retiro";
+  tipo: string;
   concepto: string;
   monto: number;
+  saldoActual?: number;
 };
 
-const secciones = [
-  "Resumen",
-  "Ingresos",
-  "Egresos",
-  "Movimientos",
-  "Cierres y arqueos",
-  "Cuentas bancarias",
-];
+type Pestaña =
+  | "Resumen"
+  | "Ingresos"
+  | "Egresos"
+  | "Movimientos"
+  | "Arqueos"
+  | "Cuentas";
 
-const formatoMoneda = (monto: number) =>
-  new Intl.NumberFormat("es-BO", {
-    style: "currency",
-    currency: "BOB",
-    minimumFractionDigits: 2,
-  }).format(monto);
+const HOY = new Date().toISOString().slice(0, 10);
 
-const formatoMonedaCuenta = (monto: number, moneda: "BOB" | "USD") =>
+const dinero = (monto: number, moneda = "BOB") =>
   new Intl.NumberFormat("es-BO", {
     style: "currency",
     currency: moneda,
     minimumFractionDigits: 2,
-  }).format(monto);
-
-const fechaActual = () => {
-  const fecha = new Date();
-  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}-${String(fecha.getDate()).padStart(2, "0")}`;
-};
+  }).format(Number(monto || 0));
 
 const campo =
-  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-200";
+  "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
 
-const etiqueta = "mb-1.5 block text-sm font-medium text-slate-600";
+const boton =
+  "rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50";
 
-const botonPrincipal =
-  "rounded-lg bg-slate-800 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
+const botonSecundario =
+  "rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50";
+
+const tarjeta = "rounded-xl border border-gray-200 bg-white p-5 shadow-sm";
+
+async function leerRespuesta<T>(respuesta: Response): Promise<T> {
+  const datos = await respuesta.json().catch(() => null);
+
+  if (!respuesta.ok) {
+    throw new Error(
+      datos?.error || datos?.mensaje || "No se pudo completar la operación."
+    );
+  }
+
+  return datos as T;
+}
 
 export default function CajaBancosPage() {
-  const [seccion, setSeccion] = useState("Resumen");
+  const [pestaña, setPestaña] = useState<Pestaña>("Resumen");
 
   const [ingresos, setIngresos] = useState<Ingreso[]>([]);
   const [egresos, setEgresos] = useState<Egreso[]>([]);
   const [arqueos, setArqueos] = useState<Arqueo[]>([]);
   const [cuentas, setCuentas] = useState<CuentaBancaria[]>([]);
-  const [movimientosBancarios, setMovimientosBancarios] = useState<
-    MovimientoBancario[]
-  >([]);
+  const [movimientos, setMovimientos] = useState<MovimientoBancario[]>([]);
 
-  const [formularioIngreso, setFormularioIngreso] = useState({
-    fecha: fechaActual(),
-    tipo: "Liquidación de conductor",
+  const [cargando, setCargando] = useState(true);
+  const [procesando, setProcesando] = useState(false);
+  const [error, setError] = useState("");
+  const [mensaje, setMensaje] = useState("");
+
+  const [ingreso, setIngreso] = useState({
+    fecha: HOY,
+    tipo: "Venta",
     origen: "",
-    destino: "Caja general",
+    destino: "Caja principal",
     monto: "",
     referencia: "",
     observaciones: "",
+    cuentaId: "",
   });
 
-  const [formularioEgreso, setFormularioEgreso] = useState({
-    fecha: fechaActual(),
-    tipo: "Gastos operativos",
+  const [egreso, setEgreso] = useState({
+    fecha: HOY,
+    tipo: "Operativo",
     concepto: "",
     responsable: "",
-    destino: "Caja general",
+    destino: "Caja principal",
     monto: "",
     autorizacion: "Directo",
     referencia: "",
     observaciones: "",
+    cuentaId: "",
   });
 
-  const [formularioApertura, setFormularioApertura] = useState({
-    caja: "Caja general",
-    fecha: fechaActual(),
-    responsable: "",
+  const [apertura, setApertura] = useState({
+    caja: "Caja principal",
+    responsableApertura: "",
     saldoInicial: "",
   });
 
-  const [conteos, setConteos] = useState<Record<string, string>>({
-    "Caja general": "",
-    "Caja chica": "",
-  });
+  const [cierre, setCierre] = useState<Record<string, string>>({});
 
-  const [formularioCuenta, setFormularioCuenta] = useState({
+  const [nuevaCuenta, setNuevaCuenta] = useState({
     banco: "",
     nombre: "",
-    tipo: "Cuenta corriente",
+    tipo: "Caja de ahorro",
     titular: "ÁNGELES S.R.L.",
-    moneda: "BOB" as "BOB" | "USD",
+    moneda: "BOB",
     saldoInicial: "",
   });
 
-  const [formularioMovimiento, setFormularioMovimiento] = useState({
+  const [nuevoMovimiento, setNuevoMovimiento] = useState({
     cuentaId: "",
-    fecha: fechaActual(),
-    tipo: "Depósito" as "Depósito" | "Retiro",
+    fecha: HOY,
+    tipo: "Depósito",
     concepto: "",
     monto: "",
   });
 
-  const totalIngresos = useMemo(
-    () => ingresos.reduce((total, ingreso) => total + ingreso.monto, 0),
+  const cargarDatos = useCallback(async () => {
+    const rutas = [
+      "/api/caja-bancos/ingresos",
+      "/api/caja-bancos/egresos",
+      "/api/caja-bancos/arqueos",
+      "/api/caja-bancos/cuentas",
+      "/api/caja-bancos/movimientos-bancarios",
+    ];
+
+    const respuestas = await Promise.all(
+      rutas.map((ruta) => fetch(ruta, { cache: "no-store" }))
+    );
+
+    const [datosIngresos, datosEgresos, datosArqueos, datosCuentas, datosMovimientos] =
+      await Promise.all(
+        respuestas.map((respuesta) => leerRespuesta<unknown>(respuesta))
+      );
+
+    setIngresos(datosIngresos as Ingreso[]);
+    setEgresos(datosEgresos as Egreso[]);
+    setArqueos(datosArqueos as Arqueo[]);
+    setCuentas(datosCuentas as CuentaBancaria[]);
+    setMovimientos(datosMovimientos as MovimientoBancario[]);
+  }, []);
+
+  useEffect(() => {
+    cargarDatos()
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setCargando(false));
+  }, [cargarDatos]);
+
+  async function ejecutar(
+    ruta: string,
+    metodo: "POST" | "PATCH",
+    datos: Record<string, unknown>,
+    mensajeExito: string
+  ) {
+    setError("");
+    setMensaje("");
+    setProcesando(true);
+
+    try {
+      const respuesta = await fetch(ruta, {
+        method: metodo,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(datos),
+      });
+
+      await leerRespuesta<unknown>(respuesta);
+      await cargarDatos();
+      setMensaje(mensajeExito);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ocurrió un error.");
+      return false;
+    } finally {
+      setProcesando(false);
+    }
+  }
+
+  const ingresosTotales = useMemo(
+    () => ingresos.reduce((total, item) => total + Number(item.monto), 0),
     [ingresos]
   );
 
-  const totalEgresosPagados = useMemo(
+  const egresosPagados = useMemo(
     () =>
       egresos
-        .filter((egreso) => egreso.estado === "Pagado")
-        .reduce((total, egreso) => total + egreso.monto, 0),
+        .filter((item) => item.estado === "Pagado")
+        .reduce((total, item) => total + Number(item.monto), 0),
     [egresos]
   );
 
-  const totalPendientes = egresos
-    .filter((egreso) => egreso.estado === "Pendiente")
-    .reduce((total, egreso) => total + egreso.monto, 0);
+  const egresosPendientes = useMemo(
+    () =>
+      egresos
+        .filter((item) => item.estado === "Pendiente")
+        .reduce((total, item) => total + Number(item.monto), 0),
+    [egresos]
+  );
 
-  const totalAprobados = egresos
-    .filter((egreso) => egreso.estado === "Aprobado")
-    .reduce((total, egreso) => total + egreso.monto, 0);
+  const saldoOperativo = ingresosTotales - egresosPagados;
 
-  function registrarIngreso(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-
-    if (
-      !formularioIngreso.origen.trim() ||
-      !formularioIngreso.monto ||
-      Number(formularioIngreso.monto) <= 0
-    ) {
-      alert("Completa el origen y registra un monto válido.");
-      return;
-    }
-
-    const nuevoIngreso: Ingreso = {
-      id: String(Date.now()),
-      ...formularioIngreso,
-      monto: Number(formularioIngreso.monto),
-    };
-
-    setIngresos((actuales) => [nuevoIngreso, ...actuales]);
-
-    setFormularioIngreso({
-      fecha: fechaActual(),
-      tipo: "Liquidación de conductor",
-      origen: "",
-      destino: "Caja general",
-      monto: "",
-      referencia: "",
-      observaciones: "",
-    });
-
-    alert("Ingreso registrado correctamente.");
-  }
-
-  function registrarEgreso(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-
-    if (
-      !formularioEgreso.concepto.trim() ||
-      !formularioEgreso.responsable.trim() ||
-      !formularioEgreso.monto ||
-      Number(formularioEgreso.monto) <= 0
-    ) {
-      alert("Completa los datos del egreso y registra un monto válido.");
-      return;
-    }
-
-    const nuevoEgreso: Egreso = {
-      id: String(Date.now()),
-      ...formularioEgreso,
-      monto: Number(formularioEgreso.monto),
-      estado:
-        formularioEgreso.autorizacion === "Directo"
-          ? "Pagado"
-          : "Pendiente",
-    };
-
-    setEgresos((actuales) => [nuevoEgreso, ...actuales]);
-
-    setFormularioEgreso({
-      fecha: fechaActual(),
-      tipo: "Gastos operativos",
-      concepto: "",
-      responsable: "",
-      destino: "Caja general",
-      monto: "",
-      autorizacion: "Directo",
-      referencia: "",
-      observaciones: "",
-    });
-
-    alert("Egreso registrado correctamente.");
-  }
-
-  function cambiarEstadoEgreso(id: string, estado: Egreso["estado"]) {
-    setEgresos((actuales) =>
-      actuales.map((egreso) =>
-        egreso.id === id ? { ...egreso, estado } : egreso
-      )
-    );
-  }
-
-  function abrirCaja(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-
-    if (
-      !formularioApertura.responsable.trim() ||
-      formularioApertura.saldoInicial === "" ||
-      Number(formularioApertura.saldoInicial) < 0
-    ) {
-      alert("Completa el responsable y registra un saldo inicial válido.");
-      return;
-    }
-
-    const cajaAbierta = arqueos.some(
-      (arqueo) =>
-        arqueo.caja === formularioApertura.caja &&
-        arqueo.estado === "Abierto"
-    );
-
-    if (cajaAbierta) {
-      alert("Esta caja ya tiene una apertura activa.");
-      return;
-    }
-
-    const nuevoArqueo: Arqueo = {
-      id: String(Date.now()),
-      caja: formularioApertura.caja,
-      fechaApertura: formularioApertura.fecha,
-      responsableApertura: formularioApertura.responsable,
-      saldoInicial: Number(formularioApertura.saldoInicial),
-      estado: "Abierto",
-    };
-
-    setArqueos((actuales) => [nuevoArqueo, ...actuales]);
-
-    setFormularioApertura({
-      caja: "Caja general",
-      fecha: fechaActual(),
-      responsable: "",
-      saldoInicial: "",
-    });
-
-    alert("Apertura de caja registrada correctamente.");
-  }
-
-  function calcularSaldoEsperado(arqueo: Arqueo) {
-    const ingresosCaja = ingresos
+  function saldoCaja(caja: string, fechaDesde?: string) {
+    const entradas = ingresos
       .filter(
-        (ingreso) =>
-          ingreso.destino === arqueo.caja &&
-          ingreso.fecha >= arqueo.fechaApertura
+        (item) =>
+          item.destino === caja &&
+          (!fechaDesde || item.fecha >= fechaDesde)
       )
-      .reduce((total, ingreso) => total + ingreso.monto, 0);
+      .reduce((total, item) => total + Number(item.monto), 0);
 
-    const egresosCaja = egresos
+    const salidas = egresos
       .filter(
-        (egreso) =>
-          egreso.destino === arqueo.caja &&
-          egreso.estado === "Pagado" &&
-          egreso.fecha >= arqueo.fechaApertura
+        (item) =>
+          item.destino === caja &&
+          item.estado === "Pagado" &&
+          (!fechaDesde || item.fecha >= fechaDesde)
       )
-      .reduce((total, egreso) => total + egreso.monto, 0);
+      .reduce((total, item) => total + Number(item.monto), 0);
 
-    return arqueo.saldoInicial + ingresosCaja - egresosCaja;
+    return entradas - salidas;
   }
 
-  function cerrarCaja(arqueo: Arqueo) {
-    const valorContado = conteos[arqueo.caja];
+  function saldoCuenta(cuenta: CuentaBancaria) {
+    const saldoMovimientos = movimientos
+      .filter((item) => item.cuentaId === cuenta.id)
+      .reduce(
+        (total, item) =>
+          total +
+          (item.tipo === "Depósito"
+            ? Number(item.monto)
+            : -Number(item.monto)),
+        0
+      );
 
-    if (valorContado === "" || Number(valorContado) < 0) {
-      alert("Introduce el dinero contado para realizar el cierre.");
-      return;
-    }
+    const entradas = ingresos
+      .filter((item) => item.cuentaId === cuenta.id)
+      .reduce((total, item) => total + Number(item.monto), 0);
 
-    const saldoEsperado = calcularSaldoEsperado(arqueo);
-    const dineroContado = Number(valorContado);
-    const diferencia = dineroContado - saldoEsperado;
-
-    setArqueos((actuales) =>
-      actuales.map((item) =>
-        item.id === arqueo.id
-          ? {
-              ...item,
-              estado: "Cerrado",
-              fechaCierre: fechaActual(),
-              responsableCierre: item.responsableApertura,
-              saldoEsperado,
-              dineroContado,
-              diferencia,
-            }
-          : item
+    const salidas = egresos
+      .filter(
+        (item) =>
+          item.cuentaId === cuenta.id && item.estado === "Pagado"
       )
-    );
+      .reduce((total, item) => total + Number(item.monto), 0);
 
-    setConteos((actuales) => ({
-      ...actuales,
-      [arqueo.caja]: "",
-    }));
-
-    alert("Cierre de caja registrado correctamente.");
+    return Number(cuenta.saldoInicial) + saldoMovimientos + entradas - salidas;
   }
 
-  // CUENTAS BANCARIAS
-
-  function registrarCuenta(e: React.FormEvent<HTMLFormElement>) {
+  async function registrarIngreso(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (
-      !formularioCuenta.banco.trim() ||
-      !formularioCuenta.nombre.trim() ||
-      !formularioCuenta.titular.trim() ||
-      formularioCuenta.saldoInicial === "" ||
-      Number(formularioCuenta.saldoInicial) < 0
-    ) {
-      alert("Completa los datos de la cuenta y registra un saldo inicial válido.");
+    if (ingreso.destino === "Cuenta bancaria" && !ingreso.cuentaId) {
+      setError("Selecciona la cuenta bancaria de destino.");
       return;
     }
 
-    const nuevaCuenta: CuentaBancaria = {
-      id: String(Date.now()),
-      ...formularioCuenta,
-      saldoInicial: Number(formularioCuenta.saldoInicial),
-      estado: "Activa",
-    };
-
-    setCuentas((actuales) => [...actuales, nuevaCuenta]);
-
-    setFormularioCuenta({
-      banco: "",
-      nombre: "",
-      tipo: "Cuenta corriente",
-      titular: "ÁNGELES S.R.L.",
-      moneda: "BOB",
-      saldoInicial: "",
-    });
-
-    alert("Cuenta bancaria registrada correctamente.");
-  }
-
-  function obtenerSaldoCuenta(cuentaId: string) {
-    const cuenta = cuentas.find((item) => item.id === cuentaId);
-
-    if (!cuenta) return 0;
-
-    const movimientos = movimientosBancarios.filter(
-      (movimiento) => movimiento.cuentaId === cuentaId
+    const ok = await ejecutar(
+      "/api/caja-bancos/ingresos",
+      "POST",
+      {
+        ...ingreso,
+        monto: Number(ingreso.monto),
+        cuentaId: ingreso.destino === "Cuenta bancaria" ? ingreso.cuentaId : null,
+      },
+      "Ingreso registrado correctamente."
     );
 
-    const depositos = movimientos
-      .filter((movimiento) => movimiento.tipo === "Depósito")
-      .reduce((total, movimiento) => total + movimiento.monto, 0);
-
-    const retiros = movimientos
-      .filter((movimiento) => movimiento.tipo === "Retiro")
-      .reduce((total, movimiento) => total + movimiento.monto, 0);
-
-    return cuenta.saldoInicial + depositos - retiros;
+    if (ok) {
+      setIngreso({
+        fecha: HOY,
+        tipo: "Venta",
+        origen: "",
+        destino: "Caja principal",
+        monto: "",
+        referencia: "",
+        observaciones: "",
+        cuentaId: "",
+      });
+    }
   }
 
-  function registrarMovimientoBancario(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
+  async function registrarEgreso(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    const cuenta = cuentas.find(
-      (item) => item.id === formularioMovimiento.cuentaId
-    );
-
-    if (!cuenta || cuenta.estado !== "Activa") {
-      alert("Selecciona una cuenta bancaria activa.");
+    if (egreso.destino === "Cuenta bancaria" && !egreso.cuentaId) {
+      setError("Selecciona la cuenta bancaria de origen.");
       return;
     }
+
+    const ok = await ejecutar(
+      "/api/caja-bancos/egresos",
+      "POST",
+      {
+        ...egreso,
+        monto: Number(egreso.monto),
+        cuentaId: egreso.destino === "Cuenta bancaria" ? egreso.cuentaId : null,
+      },
+      "Egreso registrado correctamente."
+    );
+
+    if (ok) {
+      setEgreso({
+        fecha: HOY,
+        tipo: "Operativo",
+        concepto: "",
+        responsable: "",
+        destino: "Caja principal",
+        monto: "",
+        autorizacion: "Directo",
+        referencia: "",
+        observaciones: "",
+        cuentaId: "",
+      });
+    }
+  }
+
+  async function cambiarEstadoEgreso(item: Egreso, accion: string) {
+    const ok = await ejecutar(
+      "/api/caja-bancos/egresos",
+      "PATCH",
+      { id: item.id, accion },
+      "Estado del egreso actualizado."
+    );
+
+    return ok;
+  }
+
+  async function abrirCaja(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    const ok = await ejecutar(
+      "/api/caja-bancos/arqueos",
+      "POST",
+      {
+        caja: apertura.caja,
+        responsableApertura: apertura.responsableApertura,
+        saldoInicial: Number(apertura.saldoInicial),
+      },
+      "Caja abierta correctamente."
+    );
+
+    if (ok) {
+      setApertura({
+        caja: "Caja principal",
+        responsableApertura: "",
+        saldoInicial: "",
+      });
+    }
+  }
+
+  async function cerrarCaja(e: React.FormEvent<HTMLFormElement>, item: Arqueo) {
+    e.preventDefault();
+
+    const valor = cierre[item.id];
+
+    if (valor === undefined || valor === "") {
+      setError("Introduce el dinero contado para cerrar la caja.");
+      return;
+    }
+
+    const ok = await ejecutar(
+      "/api/caja-bancos/arqueos",
+      "PATCH",
+      {
+        id: item.id,
+        responsableCierre: "Administrador General",
+        dineroContado: Number(valor),
+      },
+      "Arqueo cerrado correctamente."
+    );
+
+    if (ok) {
+      setCierre((anterior) => {
+        const copia = { ...anterior };
+        delete copia[item.id];
+        return copia;
+      });
+    }
+  }
+
+  async function registrarCuenta(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    const ok = await ejecutar(
+      "/api/caja-bancos/cuentas",
+      "POST",
+      {
+        ...nuevaCuenta,
+        saldoInicial: Number(nuevaCuenta.saldoInicial),
+      },
+      "Cuenta bancaria registrada."
+    );
+
+    if (ok) {
+      setNuevaCuenta({
+        banco: "",
+        nombre: "",
+        tipo: "Caja de ahorro",
+        titular: "ÁNGELES S.R.L.",
+        moneda: "BOB",
+        saldoInicial: "",
+      });
+    }
+  }
+
+  async function cambiarEstadoCuenta(cuenta: CuentaBancaria) {
+    await ejecutar(
+      "/api/caja-bancos/cuentas",
+      "PATCH",
+      { id: cuenta.id, activa: !cuenta.activa },
+      cuenta.activa ? "Cuenta desactivada." : "Cuenta activada."
+    );
+  }
+
+  async function registrarMovimiento(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    const cuenta = cuentas.find((item) => item.id === nuevoMovimiento.cuentaId);
+
+    if (!cuenta) {
+      setError("Selecciona una cuenta bancaria válida.");
+      return;
+    }
+
+    const monto = Number(nuevoMovimiento.monto);
 
     if (
-      !formularioMovimiento.concepto.trim() ||
-      formularioMovimiento.monto === "" ||
-      Number(formularioMovimiento.monto) <= 0
+      nuevoMovimiento.tipo === "Retiro" &&
+      monto > saldoCuenta(cuenta)
     ) {
-      alert("Completa el concepto y registra un monto válido.");
+      setError("El retiro supera el saldo disponible calculado.");
       return;
     }
 
-    const monto = Number(formularioMovimiento.monto);
-    const saldoActual = obtenerSaldoCuenta(cuenta.id);
-
-    if (formularioMovimiento.tipo === "Retiro" && monto > saldoActual) {
-      alert("El retiro no puede superar el saldo disponible.");
-      return;
-    }
-
-    const nuevoMovimiento: MovimientoBancario = {
-      id: String(Date.now()),
-      cuentaId: cuenta.id,
-      fecha: formularioMovimiento.fecha,
-      tipo: formularioMovimiento.tipo,
-      concepto: formularioMovimiento.concepto,
-      monto,
-    };
-
-    setMovimientosBancarios((actuales) => [
-      nuevoMovimiento,
-      ...actuales,
-    ]);
-
-    setFormularioMovimiento({
-      cuentaId: "",
-      fecha: fechaActual(),
-      tipo: "Depósito",
-      concepto: "",
-      monto: "",
-    });
-
-    alert("Movimiento bancario registrado correctamente.");
-  }
-
-  function cambiarEstadoCuenta(id: string) {
-    setCuentas((actuales) =>
-      actuales.map((cuenta) =>
-        cuenta.id === id
-          ? {
-              ...cuenta,
-              estado: cuenta.estado === "Activa" ? "Inactiva" : "Activa",
-            }
-          : cuenta
-      )
+    const ok = await ejecutar(
+      "/api/caja-bancos/movimientos-bancarios",
+      "POST",
+      { ...nuevoMovimiento, monto },
+      "Movimiento bancario registrado."
     );
+
+    if (ok) {
+      setNuevoMovimiento({
+        cuentaId: "",
+        fecha: HOY,
+        tipo: "Depósito",
+        concepto: "",
+        monto: "",
+      });
+    }
   }
 
-  const movimientos = [
-    ...ingresos.map((ingreso) => ({
-      id: `ingreso-${ingreso.id}`,
-      fecha: ingreso.fecha,
-      tipo: "Ingreso",
-      concepto: ingreso.tipo,
-      responsable: ingreso.origen,
-      destino: ingreso.destino,
-      monto: ingreso.monto,
-      estado: "Registrado",
-    })),
-    ...egresos.map((egreso) => ({
-      id: `egreso-${egreso.id}`,
-      fecha: egreso.fecha,
-      tipo: "Egreso",
-      concepto: egreso.concepto,
-      responsable: egreso.responsable,
-      destino: egreso.destino,
-      monto: egreso.monto,
-      estado: egreso.estado,
-    })),
-  ].sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const pestañas: Pestaña[] = [
+    "Resumen",
+    "Ingresos",
+    "Egresos",
+    "Movimientos",
+    "Arqueos",
+    "Cuentas",
+  ];
+
+  const abiertas = arqueos.filter((item) => item.estado === "Abierto");
+  const cuentasActivas = cuentas.filter((item) => item.activa);
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 md:p-8">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-7">
-          <div className="mb-2 text-sm text-slate-500">
-            Administración y Finanzas / Caja y bancos
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-800">
-                Caja y bancos
-              </h1>
-              <p className="mt-1 text-sm text-slate-500">
-                Control de ingresos, egresos, movimientos y cierres de caja.
-              </p>
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-600">
-              ÁNGELES S.R.L.
-            </div>
-          </div>
+    <div className="space-y-6 p-4 md:p-6">
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">
+            Caja y bancos
+          </h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Administración y control de ingresos, egresos y cuentas bancarias.
+          </p>
         </div>
 
-        <div className="mb-6 flex gap-2 overflow-x-auto border-b border-slate-200">
-          {secciones.map((item) => (
-            <button
-              key={item}
-              onClick={() => setSeccion(item)}
-              className={`whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition ${
-                seccion === item
-                  ? "border-slate-800 text-slate-800"
-                  : "border-transparent text-slate-500 hover:text-slate-800"
-              }`}
-            >
-              {item}
-            </button>
-          ))}
+        <button
+          type="button"
+          className={botonSecundario}
+          onClick={() => {
+            setCargando(true);
+            cargarDatos()
+              .catch((e: Error) => setError(e.message))
+              .finally(() => setCargando(false));
+          }}
+          disabled={cargando}
+        >
+          {cargando ? "Actualizando..." : "Actualizar datos"}
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+          <button
+            type="button"
+            className="ml-3 font-bold"
+            onClick={() => setError("")}
+          >
+            Cerrar
+          </button>
         </div>
+      )}
 
-        {seccion === "Resumen" && (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <Tarjeta
-                titulo="Ingresos registrados"
-                valor={formatoMoneda(totalIngresos)}
-                descripcion="Total de ingresos registrados"
-              />
-              <Tarjeta
-                titulo="Egresos pagados"
-                valor={formatoMoneda(totalEgresosPagados)}
-                descripcion="Total de egresos pagados"
-              />
-              <Tarjeta
-                titulo="Pendientes de autorización"
-                valor={formatoMoneda(totalPendientes)}
-                descripcion="Egresos pendientes"
-              />
-              <Tarjeta
-                titulo="Aprobados sin pagar"
-                valor={formatoMoneda(totalAprobados)}
-                descripcion="Egresos autorizados"
-              />
-            </div>
+      {mensaje && (
+        <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">
+          {mensaje}
+          <button
+            type="button"
+            className="ml-3 font-bold"
+            onClick={() => setMensaje("")}
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
 
-            <div className="grid gap-5 lg:grid-cols-2">
-              <Panel titulo="Operaciones de caja">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {[
-                    ["Registrar ingreso", "Ingresos"],
-                    ["Registrar egreso", "Egresos"],
-                    ["Ver movimientos", "Movimientos"],
-                    ["Cierres y arqueos", "Cierres y arqueos"],
-                    ["Cuentas bancarias", "Cuentas bancarias"],
-                  ].map(([titulo, destino]) => (
-                    <button
-                      key={destino}
-                      onClick={() => setSeccion(destino)}
-                      className="rounded-lg border border-slate-200 p-4 text-left transition hover:border-slate-400 hover:bg-slate-50"
-                    >
-                      <p className="font-medium text-slate-800">{titulo}</p>
-                      <p className="mt-1 text-sm text-slate-500">
-                        Acceder a esta sección.
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </Panel>
+      <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-3">
+        {pestañas.map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => setPestaña(item)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${
+              pestaña === item
+                ? "bg-blue-700 text-white"
+                : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+            }`}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
 
-              <Panel titulo="Control financiero">
-                <div className="space-y-4">
-                  <FilaResumen
-                    titulo="Total de ingresos"
-                    valor={formatoMoneda(totalIngresos)}
-                  />
-                  <FilaResumen
-                    titulo="Egresos pagados"
-                    valor={formatoMoneda(totalEgresosPagados)}
-                  />
-                  <FilaResumen
-                    titulo="Egresos pendientes"
-                    valor={formatoMoneda(totalPendientes)}
-                  />
-                  <p className="text-xs leading-5 text-slate-400">
-                    Estos importes corresponden a los registros realizados
-                    durante esta sesión.
+      {cargando ? (
+        <div className="py-16 text-center text-gray-500">
+          Cargando información desde la base de datos...
+        </div>
+      ) : (
+        <>
+          {pestaña === "Resumen" && (
+            <div className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Ingresos registrados</p>
+                  <p className="mt-2 text-2xl font-bold text-green-700">
+                    {dinero(ingresosTotales)}
                   </p>
                 </div>
-              </Panel>
-            </div>
-
-            <Panel titulo="Actividad reciente">
-              {movimientos.length === 0 ? (
-                <Vacio mensaje="Todavía no existen movimientos registrados." />
-              ) : (
-                <TablaMovimientos movimientos={movimientos.slice(0, 5)} />
-              )}
-            </Panel>
-          </div>
-        )}
-
-        {seccion === "Ingresos" && (
-          <div className="grid gap-6 xl:grid-cols-3">
-            <div className="xl:col-span-2">
-              <Panel titulo="Registrar ingreso">
-                <form onSubmit={registrarIngreso} className="space-y-4">
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <Campo label="Fecha">
-                      <input
-                        type="date"
-                        className={campo}
-                        value={formularioIngreso.fecha}
-                        onChange={(e) =>
-                          setFormularioIngreso({
-                            ...formularioIngreso,
-                            fecha: e.target.value,
-                          })
-                        }
-                        required
-                      />
-                    </Campo>
-
-                    <Campo label="Tipo de ingreso">
-                      <select
-                        className={campo}
-                        value={formularioIngreso.tipo}
-                        onChange={(e) =>
-                          setFormularioIngreso({
-                            ...formularioIngreso,
-                            tipo: e.target.value,
-                          })
-                        }
-                      >
-                        <option>Liquidación de conductor</option>
-                        <option>Depósito</option>
-                        <option>Transferencia recibida</option>
-                        <option>Reposición de caja</option>
-                        <option>Otros ingresos</option>
-                      </select>
-                    </Campo>
-
-                    <Campo label="Origen del dinero">
-                      <input
-                        className={campo}
-                        placeholder="Ej. Conductor, cliente..."
-                        value={formularioIngreso.origen}
-                        onChange={(e) =>
-                          setFormularioIngreso({
-                            ...formularioIngreso,
-                            origen: e.target.value,
-                          })
-                        }
-                        required
-                      />
-                    </Campo>
-
-                    <Campo label="Destino del dinero">
-                      <select
-                        className={campo}
-                        value={formularioIngreso.destino}
-                        onChange={(e) =>
-                          setFormularioIngreso({
-                            ...formularioIngreso,
-                            destino: e.target.value,
-                          })
-                        }
-                      >
-                        <option>Caja general</option>
-                        <option>Caja chica</option>
-                        <option>Cuenta bancaria</option>
-                      </select>
-                    </Campo>
-
-                    <Campo label="Monto (Bs)">
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        className={campo}
-                        placeholder="0.00"
-                        value={formularioIngreso.monto}
-                        onChange={(e) =>
-                          setFormularioIngreso({
-                            ...formularioIngreso,
-                            monto: e.target.value,
-                          })
-                        }
-                        required
-                      />
-                    </Campo>
-
-                    <Campo label="N.º de referencia">
-                      <input
-                        className={campo}
-                        placeholder="Opcional"
-                        value={formularioIngreso.referencia}
-                        onChange={(e) =>
-                          setFormularioIngreso({
-                            ...formularioIngreso,
-                            referencia: e.target.value,
-                          })
-                        }
-                      />
-                    </Campo>
-                  </div>
-
-                  <Campo label="Observaciones">
-                    <textarea
-                      className={campo}
-                      rows={3}
-                      value={formularioIngreso.observaciones}
-                      onChange={(e) =>
-                        setFormularioIngreso({
-                          ...formularioIngreso,
-                          observaciones: e.target.value,
-                        })
-                      }
-                    />
-                  </Campo>
-
-                  <div className="flex justify-end">
-                    <button type="submit" className={botonPrincipal}>
-                      Registrar ingreso
-                    </button>
-                  </div>
-                </form>
-              </Panel>
-            </div>
-
-            <Panel titulo="Ingresos registrados">
-              <p className="text-3xl font-semibold text-slate-800">
-                {ingresos.length}
-              </p>
-              <p className="mt-1 text-sm text-slate-500">
-                Operaciones registradas
-              </p>
-              <div className="mt-5 border-t border-slate-100 pt-4">
-                <p className="text-sm text-slate-500">Monto acumulado</p>
-                <p className="mt-1 text-xl font-semibold text-slate-800">
-                  {formatoMoneda(totalIngresos)}
-                </p>
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Egresos pagados</p>
+                  <p className="mt-2 text-2xl font-bold text-red-700">
+                    {dinero(egresosPagados)}
+                  </p>
+                </div>
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Saldo operativo</p>
+                  <p className="mt-2 text-2xl font-bold text-blue-700">
+                    {dinero(saldoOperativo)}
+                  </p>
+                </div>
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Egresos pendientes</p>
+                  <p className="mt-2 text-2xl font-bold text-orange-600">
+                    {dinero(egresosPendientes)}
+                  </p>
+                </div>
               </div>
-            </Panel>
 
-            <div className="xl:col-span-3">
-              <Panel titulo="Historial de ingresos">
-                {ingresos.length === 0 ? (
-                  <Vacio mensaje="No hay ingresos registrados." />
+              <div className="grid gap-4 md:grid-cols-3">
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Ingresos registrados</p>
+                  <p className="mt-1 text-2xl font-semibold">{ingresos.length}</p>
+                </div>
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Egresos registrados</p>
+                  <p className="mt-1 text-2xl font-semibold">{egresos.length}</p>
+                </div>
+                <div className={tarjeta}>
+                  <p className="text-sm text-gray-500">Cajas abiertas</p>
+                  <p className="mt-1 text-2xl font-semibold">{abiertas.length}</p>
+                </div>
+              </div>
+
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold text-gray-800">
+                  Cuentas bancarias
+                </h2>
+                {cuentasActivas.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    No existen cuentas bancarias activas.
+                  </p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[700px] text-left text-sm">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500">
-                          <th className="px-3 py-3 font-medium">Fecha</th>
-                          <th className="px-3 py-3 font-medium">Tipo</th>
-                          <th className="px-3 py-3 font-medium">Origen</th>
-                          <th className="px-3 py-3 font-medium">Destino</th>
-                          <th className="px-3 py-3 text-right font-medium">
-                            Monto
-                          </th>
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b bg-gray-50 text-gray-600">
+                        <tr>
+                          <th className="p-3">Banco</th>
+                          <th className="p-3">Cuenta</th>
+                          <th className="p-3">Moneda</th>
+                          <th className="p-3 text-right">Saldo calculado</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {ingresos.map((ingreso) => (
-                          <tr
-                            key={ingreso.id}
-                            className="border-b border-slate-100"
-                          >
-                            <td className="px-3 py-3">{ingreso.fecha}</td>
-                            <td className="px-3 py-3">{ingreso.tipo}</td>
-                            <td className="px-3 py-3">{ingreso.origen}</td>
-                            <td className="px-3 py-3">{ingreso.destino}</td>
-                            <td className="px-3 py-3 text-right font-medium">
-                              {formatoMoneda(ingreso.monto)}
+                        {cuentasActivas.map((cuenta) => (
+                          <tr key={cuenta.id} className="border-b last:border-0">
+                            <td className="p-3">{cuenta.banco}</td>
+                            <td className="p-3">{cuenta.nombre || cuenta.tipo}</td>
+                            <td className="p-3">{cuenta.moneda}</td>
+                            <td className="p-3 text-right font-semibold">
+                              {dinero(saldoCuenta(cuenta), cuenta.moneda)}
                             </td>
                           </tr>
                         ))}
@@ -815,1029 +671,958 @@ export default function CajaBancosPage() {
                     </table>
                   </div>
                 )}
-              </Panel>
+              </div>
+
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold text-gray-800">
+                  Últimos ingresos
+                </h2>
+                {ingresos.length === 0 ? (
+                  <p className="text-sm text-gray-500">No hay ingresos registrados.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b bg-gray-50">
+                        <tr>
+                          <th className="p-3">Fecha</th>
+                          <th className="p-3">Origen</th>
+                          <th className="p-3">Destino</th>
+                          <th className="p-3 text-right">Monto</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...ingresos].slice(-5).reverse().map((item) => (
+                          <tr key={item.id} className="border-b last:border-0">
+                            <td className="p-3">{item.fecha}</td>
+                            <td className="p-3">{item.origen}</td>
+                            <td className="p-3">{item.destino}</td>
+                            <td className="p-3 text-right font-medium text-green-700">
+                              {dinero(item.monto)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {seccion === "Egresos" && (
-          <div className="space-y-6">
-            <Panel titulo="Registrar egreso">
-              <form onSubmit={registrarEgreso} className="space-y-4">
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  <Campo label="Fecha">
-                    <input
-                      type="date"
-                      className={campo}
-                      value={formularioEgreso.fecha}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          fecha: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
+          {pestaña === "Ingresos" && (
+            <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+              <form onSubmit={registrarIngreso} className={`${tarjeta} space-y-4`}>
+                <h2 className="text-lg font-semibold">Registrar ingreso</h2>
 
-                  <Campo label="Tipo de egreso">
-                    <select
-                      className={campo}
-                      value={formularioEgreso.tipo}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          tipo: e.target.value,
-                        })
-                      }
-                    >
-                      <option>Gastos operativos</option>
-                      <option>Combustible</option>
-                      <option>Mantenimiento de vehículos</option>
-                      <option>Repuestos</option>
-                      <option>Sueldos y salarios</option>
-                      <option>Servicios básicos</option>
-                      <option>Compras y suministros</option>
-                      <option>Otros gastos</option>
-                    </select>
-                  </Campo>
-
-                  <Campo label="Concepto">
-                    <input
-                      className={campo}
-                      placeholder="Descripción del gasto"
-                      value={formularioEgreso.concepto}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          concepto: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Responsable">
-                    <input
-                      className={campo}
-                      placeholder="Nombre del responsable"
-                      value={formularioEgreso.responsable}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          responsable: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Origen del dinero">
-                    <select
-                      className={campo}
-                      value={formularioEgreso.destino}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          destino: e.target.value,
-                        })
-                      }
-                    >
-                      <option>Caja general</option>
-                      <option>Caja chica</option>
-                      <option>Cuenta bancaria</option>
-                      <option>Dinero propio del responsable</option>
-                    </select>
-                  </Campo>
-
-                  <Campo label="Monto (Bs)">
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      className={campo}
-                      placeholder="0.00"
-                      value={formularioEgreso.monto}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          monto: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Autorización">
-                    <select
-                      className={campo}
-                      value={formularioEgreso.autorizacion}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          autorizacion: e.target.value,
-                        })
-                      }
-                    >
-                      <option value="Directo">Egreso directo</option>
-                      <option value="Requiere autorización">
-                        Requiere autorización
-                      </option>
-                    </select>
-                  </Campo>
-
-                  <Campo label="N.º de referencia">
-                    <input
-                      className={campo}
-                      placeholder="Opcional"
-                      value={formularioEgreso.referencia}
-                      onChange={(e) =>
-                        setFormularioEgreso({
-                          ...formularioEgreso,
-                          referencia: e.target.value,
-                        })
-                      }
-                    />
-                  </Campo>
-                </div>
-
-                <Campo label="Observaciones">
-                  <textarea
+                <label className="block text-sm">
+                  Fecha
+                  <input
+                    type="date"
                     className={campo}
-                    rows={3}
-                    value={formularioEgreso.observaciones}
+                    value={ingreso.fecha}
                     onChange={(e) =>
-                      setFormularioEgreso({
-                        ...formularioEgreso,
-                        observaciones: e.target.value,
+                      setIngreso({ ...ingreso, fecha: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Tipo de ingreso
+                  <select
+                    className={campo}
+                    value={ingreso.tipo}
+                    onChange={(e) =>
+                      setIngreso({ ...ingreso, tipo: e.target.value })
+                    }
+                  >
+                    <option>Venta</option>
+                    <option>Servicio</option>
+                    <option>Préstamo</option>
+                    <option>Recuperación</option>
+                    <option>Otro</option>
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  Origen
+                  <input
+                    className={campo}
+                    value={ingreso.origen}
+                    onChange={(e) =>
+                      setIngreso({ ...ingreso, origen: e.target.value })
+                    }
+                    placeholder="Cliente, concepto u origen"
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Destino
+                  <select
+                    className={campo}
+                    value={ingreso.destino}
+                    onChange={(e) =>
+                      setIngreso({
+                        ...ingreso,
+                        destino: e.target.value,
+                        cuentaId: "",
                       })
                     }
+                  >
+                    <option>Caja principal</option>
+                    <option>Caja secundaria</option>
+                    <option>Cuenta bancaria</option>
+                  </select>
+                </label>
+
+                {ingreso.destino === "Cuenta bancaria" && (
+                  <label className="block text-sm">
+                    Cuenta bancaria
+                    <select
+                      className={campo}
+                      value={ingreso.cuentaId}
+                      onChange={(e) =>
+                        setIngreso({ ...ingreso, cuentaId: e.target.value })
+                      }
+                      required
+                    >
+                      <option value="">Seleccionar cuenta</option>
+                      {cuentasActivas.map((cuenta) => (
+                        <option key={cuenta.id} value={cuenta.id}>
+                          {cuenta.banco} - {cuenta.nombre || cuenta.tipo}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="block text-sm">
+                  Monto (Bs)
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    className={campo}
+                    value={ingreso.monto}
+                    onChange={(e) =>
+                      setIngreso({ ...ingreso, monto: e.target.value })
+                    }
+                    required
                   />
-                </Campo>
+                </label>
 
-                <div className="flex justify-end">
-                  <button type="submit" className={botonPrincipal}>
-                    Registrar egreso
-                  </button>
-                </div>
+                <label className="block text-sm">
+                  Referencia
+                  <input
+                    className={campo}
+                    value={ingreso.referencia}
+                    onChange={(e) =>
+                      setIngreso({ ...ingreso, referencia: e.target.value })
+                    }
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Observaciones
+                  <textarea
+                    className={campo}
+                    rows={2}
+                    value={ingreso.observaciones}
+                    onChange={(e) =>
+                      setIngreso({ ...ingreso, observaciones: e.target.value })
+                    }
+                  />
+                </label>
+
+                <button className={boton} disabled={procesando}>
+                  {procesando ? "Guardando..." : "Registrar ingreso"}
+                </button>
               </form>
-            </Panel>
 
-            <Panel titulo="Egresos registrados">
-              {egresos.length === 0 ? (
-                <Vacio mensaje="No hay egresos registrados." />
-              ) : (
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold">Historial de ingresos</h2>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[900px] text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="px-3 py-3 font-medium">Fecha</th>
-                        <th className="px-3 py-3 font-medium">Concepto</th>
-                        <th className="px-3 py-3 font-medium">Responsable</th>
-                        <th className="px-3 py-3 font-medium">Origen</th>
-                        <th className="px-3 py-3 text-right font-medium">
-                          Monto
-                        </th>
-                        <th className="px-3 py-3 font-medium">Estado</th>
-                        <th className="px-3 py-3 font-medium">Acciones</th>
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b bg-gray-50">
+                      <tr>
+                        <th className="p-3">Fecha</th>
+                        <th className="p-3">Tipo</th>
+                        <th className="p-3">Origen</th>
+                        <th className="p-3">Destino</th>
+                        <th className="p-3 text-right">Monto</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {egresos.map((egreso) => (
-                        <tr
-                          key={egreso.id}
-                          className="border-b border-slate-100"
-                        >
-                          <td className="px-3 py-3">{egreso.fecha}</td>
-                          <td className="px-3 py-3">{egreso.concepto}</td>
-                          <td className="px-3 py-3">{egreso.responsable}</td>
-                          <td className="px-3 py-3">{egreso.destino}</td>
-                          <td className="px-3 py-3 text-right font-medium">
-                            {formatoMoneda(egreso.monto)}
+                      {ingresos.map((item) => (
+                        <tr key={item.id} className="border-b last:border-0">
+                          <td className="p-3">{item.fecha}</td>
+                          <td className="p-3">{item.tipo}</td>
+                          <td className="p-3">{item.origen}</td>
+                          <td className="p-3">{item.destino}</td>
+                          <td className="p-3 text-right font-medium">
+                            {dinero(item.monto)}
                           </td>
-                          <td className="px-3 py-3">
-                            <Estado estado={egreso.estado} />
+                        </tr>
+                      ))}
+                      {ingresos.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="p-6 text-center text-gray-500">
+                            No hay ingresos registrados.
                           </td>
-                          <td className="px-3 py-3">
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {pestaña === "Egresos" && (
+            <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+              <form onSubmit={registrarEgreso} className={`${tarjeta} space-y-4`}>
+                <h2 className="text-lg font-semibold">Registrar egreso</h2>
+
+                <label className="block text-sm">
+                  Fecha
+                  <input
+                    type="date"
+                    className={campo}
+                    value={egreso.fecha}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, fecha: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Tipo
+                  <select
+                    className={campo}
+                    value={egreso.tipo}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, tipo: e.target.value })
+                    }
+                  >
+                    <option>Operativo</option>
+                    <option>Administrativo</option>
+                    <option>Logístico</option>
+                    <option>Personal</option>
+                    <option>Servicios básicos</option>
+                    <option>Otro</option>
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  Concepto
+                  <input
+                    className={campo}
+                    value={egreso.concepto}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, concepto: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Responsable
+                  <input
+                    className={campo}
+                    value={egreso.responsable}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, responsable: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Origen de fondos
+                  <select
+                    className={campo}
+                    value={egreso.destino}
+                    onChange={(e) =>
+                      setEgreso({
+                        ...egreso,
+                        destino: e.target.value,
+                        cuentaId: "",
+                      })
+                    }
+                  >
+                    <option>Caja principal</option>
+                    <option>Caja secundaria</option>
+                    <option>Cuenta bancaria</option>
+                  </select>
+                </label>
+
+                {egreso.destino === "Cuenta bancaria" && (
+                  <label className="block text-sm">
+                    Cuenta bancaria
+                    <select
+                      className={campo}
+                      value={egreso.cuentaId}
+                      onChange={(e) =>
+                        setEgreso({ ...egreso, cuentaId: e.target.value })
+                      }
+                      required
+                    >
+                      <option value="">Seleccionar cuenta</option>
+                      {cuentasActivas.map((cuenta) => (
+                        <option key={cuenta.id} value={cuenta.id}>
+                          {cuenta.banco} - {cuenta.nombre || cuenta.tipo}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="block text-sm">
+                  Monto (Bs)
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    className={campo}
+                    value={egreso.monto}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, monto: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Autorización
+                  <select
+                    className={campo}
+                    value={egreso.autorizacion}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, autorizacion: e.target.value })
+                    }
+                  >
+                    <option>Directo</option>
+                    <option>Requiere autorización</option>
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  Referencia
+                  <input
+                    className={campo}
+                    value={egreso.referencia}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, referencia: e.target.value })
+                    }
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Observaciones
+                  <textarea
+                    className={campo}
+                    rows={2}
+                    value={egreso.observaciones}
+                    onChange={(e) =>
+                      setEgreso({ ...egreso, observaciones: e.target.value })
+                    }
+                  />
+                </label>
+
+                <button className={boton} disabled={procesando}>
+                  {procesando ? "Guardando..." : "Registrar egreso"}
+                </button>
+              </form>
+
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold">Historial de egresos</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b bg-gray-50">
+                      <tr>
+                        <th className="p-3">Fecha</th>
+                        <th className="p-3">Concepto</th>
+                        <th className="p-3">Responsable</th>
+                        <th className="p-3 text-right">Monto</th>
+                        <th className="p-3">Estado</th>
+                        <th className="p-3">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {egresos.map((item) => (
+                        <tr key={item.id} className="border-b last:border-0">
+                          <td className="p-3">{item.fecha}</td>
+                          <td className="p-3">{item.concepto}</td>
+                          <td className="p-3">{item.responsable}</td>
+                          <td className="p-3 text-right">{dinero(item.monto)}</td>
+                          <td className="p-3">
+                            <span
+                              className={`rounded-full px-2 py-1 text-xs font-medium ${
+                                item.estado === "Pagado"
+                                  ? "bg-green-100 text-green-700"
+                                  : item.estado === "Pendiente"
+                                    ? "bg-orange-100 text-orange-700"
+                                    : item.estado === "Aprobado"
+                                      ? "bg-blue-100 text-blue-700"
+                                      : "bg-red-100 text-red-700"
+                              }`}
+                            >
+                              {item.estado}
+                            </span>
+                          </td>
+                          <td className="p-3">
                             <div className="flex flex-wrap gap-2">
-                              {egreso.estado === "Pendiente" && (
+                              {item.estado === "Pendiente" && (
                                 <>
                                   <button
-                                    onClick={() =>
-                                      cambiarEstadoEgreso(
-                                        egreso.id,
-                                        "Aprobado"
-                                      )
-                                    }
+                                    type="button"
                                     className="text-xs font-medium text-blue-700 hover:underline"
+                                    disabled={procesando}
+                                    onClick={() =>
+                                      cambiarEstadoEgreso(item, "aprobar")
+                                    }
                                   >
                                     Aprobar
                                   </button>
                                   <button
-                                    onClick={() =>
-                                      cambiarEstadoEgreso(
-                                        egreso.id,
-                                        "Rechazado"
-                                      )
-                                    }
+                                    type="button"
                                     className="text-xs font-medium text-red-700 hover:underline"
+                                    disabled={procesando}
+                                    onClick={() =>
+                                      cambiarEstadoEgreso(item, "rechazar")
+                                    }
                                   >
                                     Rechazar
                                   </button>
                                 </>
                               )}
-
-                              {egreso.estado === "Aprobado" && (
+                              {item.estado === "Aprobado" && (
                                 <button
+                                  type="button"
+                                  className="text-xs font-medium text-green-700 hover:underline"
+                                  disabled={procesando}
                                   onClick={() =>
-                                    cambiarEstadoEgreso(egreso.id, "Pagado")
+                                    cambiarEstadoEgreso(item, "pagar")
                                   }
-                                  className="text-xs font-medium text-emerald-700 hover:underline"
                                 >
                                   Registrar pago
                                 </button>
+                              )}
+                              {item.estado === "Rechazado" && (
+                                <span className="text-xs text-gray-400">
+                                  Sin acciones
+                                </span>
                               )}
                             </div>
                           </td>
                         </tr>
                       ))}
+                      {egresos.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-gray-500">
+                            No hay egresos registrados.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </Panel>
-          </div>
-        )}
+              </div>
+            </div>
+          )}
 
-        {seccion === "Movimientos" && (
-          <Panel titulo="Historial de movimientos">
-            {movimientos.length === 0 ? (
-              <Vacio mensaje="Todavía no existen movimientos registrados." />
-            ) : (
-              <TablaMovimientos movimientos={movimientos} />
-            )}
-          </Panel>
-        )}
+          {pestaña === "Movimientos" && (
+            <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+              <form onSubmit={registrarMovimiento} className={`${tarjeta} space-y-4`}>
+                <h2 className="text-lg font-semibold">Registrar movimiento bancario</h2>
 
-        {seccion === "Cierres y arqueos" && (
-          <div className="space-y-6">
-            <Panel titulo="Apertura de caja">
-              <form onSubmit={abrirCaja} className="space-y-4">
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                  <Campo label="Caja">
-                    <select
-                      className={campo}
-                      value={formularioApertura.caja}
-                      onChange={(e) =>
-                        setFormularioApertura({
-                          ...formularioApertura,
-                          caja: e.target.value,
-                        })
-                      }
-                    >
-                      <option>Caja general</option>
-                      <option>Caja chica</option>
-                    </select>
-                  </Campo>
-
-                  <Campo label="Fecha de apertura">
-                    <input
-                      type="date"
-                      className={campo}
-                      value={formularioApertura.fecha}
-                      onChange={(e) =>
-                        setFormularioApertura({
-                          ...formularioApertura,
-                          fecha: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Responsable">
-                    <input
-                      className={campo}
-                      placeholder="Nombre del responsable"
-                      value={formularioApertura.responsable}
-                      onChange={(e) =>
-                        setFormularioApertura({
-                          ...formularioApertura,
-                          responsable: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Saldo inicial (Bs)">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className={campo}
-                      placeholder="0.00"
-                      value={formularioApertura.saldoInicial}
-                      onChange={(e) =>
-                        setFormularioApertura({
-                          ...formularioApertura,
-                          saldoInicial: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-                </div>
-
-                <div className="flex justify-end">
-                  <button type="submit" className={botonPrincipal}>
-                    Registrar apertura
-                  </button>
-                </div>
-              </form>
-            </Panel>
-
-            <Panel titulo="Cajas abiertas">
-              {arqueos.filter((arqueo) => arqueo.estado === "Abierto")
-                .length === 0 ? (
-                <Vacio mensaje="No hay cajas abiertas actualmente." />
-              ) : (
-                <div className="space-y-4">
-                  {arqueos
-                    .filter((arqueo) => arqueo.estado === "Abierto")
-                    .map((arqueo) => (
-                      <div
-                        key={arqueo.id}
-                        className="rounded-lg border border-slate-200 p-4"
-                      >
-                        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h3 className="font-semibold text-slate-800">
-                              {arqueo.caja}
-                            </h3>
-                            <p className="mt-1 text-sm text-slate-500">
-                              Apertura: {arqueo.fechaApertura} · Responsable:{" "}
-                              {arqueo.responsableApertura}
-                            </p>
-                          </div>
-                          <Estado estado="Abierto" />
-                        </div>
-
-                        <div className="mb-4 grid gap-3 sm:grid-cols-2">
-                          <div className="rounded-lg bg-slate-50 p-3">
-                            <p className="text-xs text-slate-500">
-                              Saldo inicial
-                            </p>
-                            <p className="mt-1 font-semibold text-slate-800">
-                              {formatoMoneda(arqueo.saldoInicial)}
-                            </p>
-                          </div>
-
-                          <div className="rounded-lg bg-slate-50 p-3">
-                            <p className="text-xs text-slate-500">
-                              Saldo esperado actual
-                            </p>
-                            <p className="mt-1 font-semibold text-slate-800">
-                              {formatoMoneda(calcularSaldoEsperado(arqueo))}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-end gap-3">
-                          <div className="min-w-[200px] flex-1">
-                            <label className={etiqueta}>
-                              Dinero contado (Bs)
-                            </label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              className={campo}
-                              placeholder="Introduce el efectivo contado"
-                              value={conteos[arqueo.caja]}
-                              onChange={(e) =>
-                                setConteos((actuales) => ({
-                                  ...actuales,
-                                  [arqueo.caja]: e.target.value,
-                                }))
-                              }
-                            />
-                          </div>
-
-                          <button
-                            type="button"
-                            className={botonPrincipal}
-                            onClick={() => cerrarCaja(arqueo)}
-                          >
-                            Realizar cierre
-                          </button>
-                        </div>
-                      </div>
+                <label className="block text-sm">
+                  Cuenta bancaria
+                  <select
+                    className={campo}
+                    value={nuevoMovimiento.cuentaId}
+                    onChange={(e) =>
+                      setNuevoMovimiento({
+                        ...nuevoMovimiento,
+                        cuentaId: e.target.value,
+                      })
+                    }
+                    required
+                  >
+                    <option value="">Seleccionar cuenta</option>
+                    {cuentasActivas.map((cuenta) => (
+                      <option key={cuenta.id} value={cuenta.id}>
+                        {cuenta.banco} - {cuenta.nombre || cuenta.tipo}
+                      </option>
                     ))}
-                </div>
-              )}
-            </Panel>
+                  </select>
+                </label>
 
-            <Panel titulo="Historial de arqueos">
-              {arqueos.filter((arqueo) => arqueo.estado === "Cerrado")
-                .length === 0 ? (
-                <Vacio mensaje="Todavía no hay cierres registrados." />
-              ) : (
+                <label className="block text-sm">
+                  Fecha
+                  <input
+                    type="date"
+                    className={campo}
+                    value={nuevoMovimiento.fecha}
+                    onChange={(e) =>
+                      setNuevoMovimiento({
+                        ...nuevoMovimiento,
+                        fecha: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Tipo de movimiento
+                  <select
+                    className={campo}
+                    value={nuevoMovimiento.tipo}
+                    onChange={(e) =>
+                      setNuevoMovimiento({
+                        ...nuevoMovimiento,
+                        tipo: e.target.value,
+                      })
+                    }
+                  >
+                    <option>Depósito</option>
+                    <option>Retiro</option>
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  Concepto
+                  <input
+                    className={campo}
+                    value={nuevoMovimiento.concepto}
+                    onChange={(e) =>
+                      setNuevoMovimiento({
+                        ...nuevoMovimiento,
+                        concepto: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Monto
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    className={campo}
+                    value={nuevoMovimiento.monto}
+                    onChange={(e) =>
+                      setNuevoMovimiento({
+                        ...nuevoMovimiento,
+                        monto: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </label>
+
+                {nuevoMovimiento.cuentaId && (
+                  <div className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
+                    Saldo calculado:{" "}
+                    <strong>
+                      {(() => {
+                        const cuenta = cuentas.find(
+                          (item) => item.id === nuevoMovimiento.cuentaId
+                        );
+                        return cuenta
+                          ? dinero(saldoCuenta(cuenta), cuenta.moneda)
+                          : "—";
+                      })()}
+                    </strong>
+                  </div>
+                )}
+
+                <button className={boton} disabled={procesando}>
+                  {procesando ? "Guardando..." : "Registrar movimiento"}
+                </button>
+              </form>
+
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold">
+                  Historial de movimientos bancarios
+                </h2>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[800px] text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="px-3 py-3 font-medium">Caja</th>
-                        <th className="px-3 py-3 font-medium">Apertura</th>
-                        <th className="px-3 py-3 font-medium">Cierre</th>
-                        <th className="px-3 py-3 text-right font-medium">
-                          Saldo esperado
-                        </th>
-                        <th className="px-3 py-3 text-right font-medium">
-                          Dinero contado
-                        </th>
-                        <th className="px-3 py-3 text-right font-medium">
-                          Diferencia
-                        </th>
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b bg-gray-50">
+                      <tr>
+                        <th className="p-3">Fecha</th>
+                        <th className="p-3">Banco</th>
+                        <th className="p-3">Cuenta</th>
+                        <th className="p-3">Tipo</th>
+                        <th className="p-3">Concepto</th>
+                        <th className="p-3 text-right">Monto</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {arqueos
-                        .filter((arqueo) => arqueo.estado === "Cerrado")
-                        .map((arqueo) => (
-                          <tr
-                            key={arqueo.id}
-                            className="border-b border-slate-100"
-                          >
-                            <td className="px-3 py-3">{arqueo.caja}</td>
-                            <td className="px-3 py-3">
-                              {arqueo.fechaApertura}
-                            </td>
-                            <td className="px-3 py-3">
-                              {arqueo.fechaCierre}
-                            </td>
-                            <td className="px-3 py-3 text-right">
-                              {formatoMoneda(arqueo.saldoEsperado ?? 0)}
-                            </td>
-                            <td className="px-3 py-3 text-right">
-                              {formatoMoneda(arqueo.dineroContado ?? 0)}
-                            </td>
-                            <td className="px-3 py-3 text-right font-semibold">
-                              {formatoMoneda(arqueo.diferencia ?? 0)}
-                            </td>
-                          </tr>
-                        ))}
+                      {movimientos.map((item) => (
+                        <tr key={item.id} className="border-b last:border-0">
+                          <td className="p-3">{item.fecha}</td>
+                          <td className="p-3">{item.banco}</td>
+                          <td className="p-3">{item.cuenta}</td>
+                          <td className="p-3">{item.tipo}</td>
+                          <td className="p-3">{item.concepto}</td>
+                          <td className="p-3 text-right">{dinero(item.monto)}</td>
+                        </tr>
+                      ))}
+                      {movimientos.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-gray-500">
+                            No hay movimientos bancarios registrados.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </Panel>
-          </div>
-        )}
-
-        {seccion === "Cuentas bancarias" && (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              <Tarjeta
-                titulo="Cuentas registradas"
-                valor={String(cuentas.length)}
-                descripcion="Total de cuentas bancarias"
-              />
-              <Tarjeta
-                titulo="Cuentas activas"
-                valor={String(
-                  cuentas.filter((cuenta) => cuenta.estado === "Activa").length
-                )}
-                descripcion="Cuentas habilitadas"
-              />
-              <Tarjeta
-                titulo="Movimientos bancarios"
-                valor={String(movimientosBancarios.length)}
-                descripcion="Depósitos y retiros registrados"
-              />
+              </div>
             </div>
+          )}
 
-            <Panel titulo="Registrar cuenta bancaria">
-              <form onSubmit={registrarCuenta} className="space-y-4">
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  <Campo label="Banco">
-                    <input
-                      className={campo}
-                      placeholder="Ej. Banco Unión"
-                      value={formularioCuenta.banco}
-                      onChange={(e) =>
-                        setFormularioCuenta({
-                          ...formularioCuenta,
-                          banco: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Nombre de la cuenta">
-                    <input
-                      className={campo}
-                      placeholder="Ej. Cuenta principal"
-                      value={formularioCuenta.nombre}
-                      onChange={(e) =>
-                        setFormularioCuenta({
-                          ...formularioCuenta,
-                          nombre: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Tipo de cuenta">
-                    <select
-                      className={campo}
-                      value={formularioCuenta.tipo}
-                      onChange={(e) =>
-                        setFormularioCuenta({
-                          ...formularioCuenta,
-                          tipo: e.target.value,
-                        })
-                      }
-                    >
-                      <option>Cuenta corriente</option>
-                      <option>Caja de ahorro</option>
-                      <option>Cuenta empresarial</option>
-                      <option>Otro</option>
-                    </select>
-                  </Campo>
-
-                  <Campo label="Titular">
-                    <input
-                      className={campo}
-                      value={formularioCuenta.titular}
-                      onChange={(e) =>
-                        setFormularioCuenta({
-                          ...formularioCuenta,
-                          titular: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
-
-                  <Campo label="Moneda">
-                    <select
-                      className={campo}
-                      value={formularioCuenta.moneda}
-                      onChange={(e) =>
-                        setFormularioCuenta({
-                          ...formularioCuenta,
-                          moneda: e.target.value as "BOB" | "USD",
-                        })
-                      }
-                    >
-                      <option value="BOB">Bolivianos (Bs)</option>
-                      <option value="USD">Dólares (USD)</option>
-                    </select>
-                  </Campo>
-
-                  <Campo label="Saldo inicial">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className={campo}
-                      placeholder="0.00"
-                      value={formularioCuenta.saldoInicial}
-                      onChange={(e) =>
-                        setFormularioCuenta({
-                          ...formularioCuenta,
-                          saldoInicial: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </Campo>
+          {pestaña === "Arqueos" && (
+            <div className="space-y-6">
+              <form
+                onSubmit={abrirCaja}
+                className={`${tarjeta} grid gap-4 md:grid-cols-4 md:items-end`}
+              >
+                <div>
+                  <label className="block text-sm">Caja</label>
+                  <select
+                    className={campo}
+                    value={apertura.caja}
+                    onChange={(e) =>
+                      setApertura({ ...apertura, caja: e.target.value })
+                    }
+                  >
+                    <option>Caja principal</option>
+                    <option>Caja secundaria</option>
+                  </select>
                 </div>
 
-                <div className="flex justify-end">
-                  <button type="submit" className={botonPrincipal}>
+                <div>
+                  <label className="block text-sm">Responsable de apertura</label>
+                  <input
+                    className={campo}
+                    value={apertura.responsableApertura}
+                    onChange={(e) =>
+                      setApertura({
+                        ...apertura,
+                        responsableApertura: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm">Saldo inicial (Bs)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={campo}
+                    value={apertura.saldoInicial}
+                    onChange={(e) =>
+                      setApertura({ ...apertura, saldoInicial: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+
+                <button className={boton} disabled={procesando}>
+                  Abrir caja
+                </button>
+              </form>
+
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold">
+                  Cierres y arqueos de caja
+                </h2>
+                <div className="space-y-4">
+                  {arqueos.map((item) => {
+                    const movimientosCaja = saldoCaja(
+                      item.caja,
+                      item.fechaApertura.slice(0, 10)
+                    );
+                    const esperado =
+                      Number(item.saldoInicial) + movimientosCaja;
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-lg border border-gray-200 p-4"
+                      >
+                        <div className="flex flex-wrap justify-between gap-3">
+                          <div>
+                            <h3 className="font-semibold text-gray-900">
+                              {item.caja}
+                            </h3>
+                            <p className="mt-1 text-xs text-gray-500">
+                              Apertura:{" "}
+                              {new Date(item.fechaApertura).toLocaleString("es-BO")}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                              Responsable: {item.responsableApertura}
+                            </p>
+                          </div>
+                          <span
+                            className={`h-fit rounded-full px-3 py-1 text-xs font-medium ${
+                              item.estado === "Abierto"
+                                ? "bg-green-100 text-green-700"
+                                : "bg-gray-100 text-gray-700"
+                            }`}
+                          >
+                            {item.estado}
+                          </span>
+                        </div>
+
+                        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                          <div className="rounded-lg bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Saldo inicial</p>
+                            <p className="font-semibold">
+                              {dinero(item.saldoInicial)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Saldo esperado</p>
+                            <p className="font-semibold">
+                              {dinero(
+                                item.estado === "Cerrado"
+                                  ? Number(item.saldoEsperado || 0)
+                                  : esperado
+                              )}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Diferencia</p>
+                            <p className="font-semibold">
+                              {item.estado === "Cerrado"
+                                ? dinero(Number(item.diferencia || 0))
+                                : "Pendiente"}
+                            </p>
+                          </div>
+                        </div>
+
+                        {item.estado === "Abierto" && (
+                          <form
+                            onSubmit={(e) => cerrarCaja(e, item)}
+                            className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+                          >
+                            <label className="flex-1 text-sm">
+                              Dinero contado (Bs)
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                className={campo}
+                                value={cierre[item.id] || ""}
+                                onChange={(e) =>
+                                  setCierre({
+                                    ...cierre,
+                                    [item.id]: e.target.value,
+                                  })
+                                }
+                                required
+                              />
+                            </label>
+                            <button
+                              className={boton}
+                              disabled={procesando}
+                            >
+                              Cerrar y registrar arqueo
+                            </button>
+                          </form>
+                        )}
+
+                        {item.estado === "Cerrado" && (
+                          <p className="mt-3 text-sm text-gray-500">
+                            Contado: {dinero(Number(item.dineroContado || 0))}
+                            {" · "}Responsable de cierre:{" "}
+                            {item.responsableCierre || "—"}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {arqueos.length === 0 && (
+                    <p className="py-6 text-center text-sm text-gray-500">
+                      Todavía no hay aperturas ni arqueos registrados.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {pestaña === "Cuentas" && (
+            <div className="space-y-6">
+              <form
+                onSubmit={registrarCuenta}
+                className={`${tarjeta} grid gap-4 md:grid-cols-3`}
+              >
+                <h2 className="md:col-span-3 text-lg font-semibold">
+                  Registrar cuenta bancaria
+                </h2>
+
+                <label className="block text-sm">
+                  Banco
+                  <input
+                    className={campo}
+                    value={nuevaCuenta.banco}
+                    onChange={(e) =>
+                      setNuevaCuenta({ ...nuevaCuenta, banco: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Nombre o alias de la cuenta
+                  <input
+                    className={campo}
+                    value={nuevaCuenta.nombre}
+                    onChange={(e) =>
+                      setNuevaCuenta({ ...nuevaCuenta, nombre: e.target.value })
+                    }
+                    placeholder="Ej. Cuenta principal"
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Tipo de cuenta
+                  <select
+                    className={campo}
+                    value={nuevaCuenta.tipo}
+                    onChange={(e) =>
+                      setNuevaCuenta({ ...nuevaCuenta, tipo: e.target.value })
+                    }
+                  >
+                    <option>Caja de ahorro</option>
+                    <option>Cuenta corriente</option>
+                    <option>Cuenta digital</option>
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  Titular
+                  <input
+                    className={campo}
+                    value={nuevaCuenta.titular}
+                    onChange={(e) =>
+                      setNuevaCuenta({ ...nuevaCuenta, titular: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  Moneda
+                  <select
+                    className={campo}
+                    value={nuevaCuenta.moneda}
+                    onChange={(e) =>
+                      setNuevaCuenta({ ...nuevaCuenta, moneda: e.target.value })
+                    }
+                  >
+                    <option value="BOB">Bolivianos (BOB)</option>
+                    <option value="USD">Dólares (USD)</option>
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  Saldo inicial
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={campo}
+                    value={nuevaCuenta.saldoInicial}
+                    onChange={(e) =>
+                      setNuevaCuenta({
+                        ...nuevaCuenta,
+                        saldoInicial: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </label>
+
+                <div className="md:col-span-3">
+                  <button className={boton} disabled={procesando}>
                     Registrar cuenta
                   </button>
                 </div>
               </form>
-            </Panel>
 
-            <Panel titulo="Cuentas bancarias registradas">
-              {cuentas.length === 0 ? (
-                <Vacio mensaje="Todavía no hay cuentas bancarias registradas." />
-              ) : (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {cuentas.map((cuenta) => (
-                    <div
-                      key={cuenta.id}
-                      className="rounded-xl border border-slate-200 p-5"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                            {cuenta.banco}
-                          </p>
-                          <h3 className="mt-1 font-semibold text-slate-800">
-                            {cuenta.nombre}
-                          </h3>
-                          <p className="mt-1 text-sm text-slate-500">
-                            {cuenta.tipo} · {cuenta.titular}
-                          </p>
-                        </div>
-                        <Estado estado={cuenta.estado} />
-                      </div>
-
-                      <div className="mt-5 border-t border-slate-100 pt-4">
-                        <p className="text-sm text-slate-500">Saldo actual</p>
-                        <p className="mt-1 text-2xl font-semibold text-slate-800">
-                          {formatoMonedaCuenta(
-                            obtenerSaldoCuenta(cuenta.id),
-                            cuenta.moneda
-                          )}
-                        </p>
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap gap-3">
-                        <button
-                          type="button"
-                          className="text-sm font-medium text-blue-700 hover:underline"
-                          disabled={cuenta.estado !== "Activa"}
-                          onClick={() => {
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              cuentaId: cuenta.id,
-                              tipo: "Depósito",
-                            });
-                            document
-                              .getElementById("formulario-movimiento-bancario")
-                              ?.scrollIntoView({ behavior: "smooth" });
-                          }}
-                        >
-                          Registrar depósito
-                        </button>
-
-                        <button
-                          type="button"
-                          className="text-sm font-medium text-blue-700 hover:underline"
-                          disabled={cuenta.estado !== "Activa"}
-                          onClick={() => {
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              cuentaId: cuenta.id,
-                              tipo: "Retiro",
-                            });
-                            document
-                              .getElementById("formulario-movimiento-bancario")
-                              ?.scrollIntoView({ behavior: "smooth" });
-                          }}
-                        >
-                          Registrar retiro
-                        </button>
-
-                        <button
-                          type="button"
-                          className="text-sm font-medium text-slate-500 hover:underline"
-                          onClick={() => cambiarEstadoCuenta(cuenta.id)}
-                        >
-                          {cuenta.estado === "Activa"
-                            ? "Desactivar cuenta"
-                            : "Activar cuenta"}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Panel>
-
-            <Panel titulo="Registrar movimiento bancario">
-              <div id="formulario-movimiento-bancario">
-                {cuentas.filter((cuenta) => cuenta.estado === "Activa")
-                  .length === 0 ? (
-                  <Vacio mensaje="Primero debes registrar una cuenta bancaria activa." />
-                ) : (
-                  <form
-                    onSubmit={registrarMovimientoBancario}
-                    className="space-y-4"
-                  >
-                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                      <Campo label="Cuenta bancaria">
-                        <select
-                          className={campo}
-                          value={formularioMovimiento.cuentaId}
-                          onChange={(e) =>
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              cuentaId: e.target.value,
-                            })
-                          }
-                          required
-                        >
-                          <option value="">Seleccionar cuenta</option>
-                          {cuentas
-                            .filter((cuenta) => cuenta.estado === "Activa")
-                            .map((cuenta) => (
-                              <option
-                                key={cuenta.id}
-                                value={cuenta.id}
-                              >
-                                {cuenta.banco} - {cuenta.nombre} (
-                                {cuenta.moneda})
-                              </option>
-                            ))}
-                        </select>
-                      </Campo>
-
-                      <Campo label="Tipo de movimiento">
-                        <select
-                          className={campo}
-                          value={formularioMovimiento.tipo}
-                          onChange={(e) =>
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              tipo: e.target.value as
-                                | "Depósito"
-                                | "Retiro",
-                            })
-                          }
-                        >
-                          <option value="Depósito">Depósito</option>
-                          <option value="Retiro">Retiro</option>
-                        </select>
-                      </Campo>
-
-                      <Campo label="Fecha">
-                        <input
-                          type="date"
-                          className={campo}
-                          value={formularioMovimiento.fecha}
-                          onChange={(e) =>
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              fecha: e.target.value,
-                            })
-                          }
-                          required
-                        />
-                      </Campo>
-
-                      <Campo label="Concepto">
-                        <input
-                          className={campo}
-                          placeholder="Descripción del movimiento"
-                          value={formularioMovimiento.concepto}
-                          onChange={(e) =>
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              concepto: e.target.value,
-                            })
-                          }
-                          required
-                        />
-                      </Campo>
-
-                      <Campo label="Monto">
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="0.01"
-                          className={campo}
-                          placeholder="0.00"
-                          value={formularioMovimiento.monto}
-                          onChange={(e) =>
-                            setFormularioMovimiento({
-                              ...formularioMovimiento,
-                              monto: e.target.value,
-                            })
-                          }
-                          required
-                        />
-                      </Campo>
-                    </div>
-
-                    <div className="flex justify-end">
-                      <button type="submit" className={botonPrincipal}>
-                        Registrar movimiento
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            </Panel>
-
-            <Panel titulo="Historial de movimientos bancarios">
-              {movimientosBancarios.length === 0 ? (
-                <Vacio mensaje="Todavía no hay depósitos ni retiros registrados." />
-              ) : (
+              <div className={tarjeta}>
+                <h2 className="mb-4 text-lg font-semibold">
+                  Cuentas bancarias registradas
+                </h2>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[750px] text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="px-3 py-3 font-medium">Fecha</th>
-                        <th className="px-3 py-3 font-medium">Banco</th>
-                        <th className="px-3 py-3 font-medium">Cuenta</th>
-                        <th className="px-3 py-3 font-medium">Tipo</th>
-                        <th className="px-3 py-3 font-medium">Concepto</th>
-                        <th className="px-3 py-3 text-right font-medium">
-                          Monto
-                        </th>
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b bg-gray-50">
+                      <tr>
+                        <th className="p-3">Banco</th>
+                        <th className="p-3">Nombre</th>
+                        <th className="p-3">Tipo</th>
+                        <th className="p-3">Titular</th>
+                        <th className="p-3">Moneda</th>
+                        <th className="p-3 text-right">Saldo calculado</th>
+                        <th className="p-3">Estado</th>
+                        <th className="p-3">Acción</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {movimientosBancarios.map((movimiento) => {
-                        const cuenta = cuentas.find(
-                          (item) => item.id === movimiento.cuentaId
-                        );
-
-                        return (
-                          <tr
-                            key={movimiento.id}
-                            className="border-b border-slate-100"
-                          >
-                            <td className="px-3 py-3">{movimiento.fecha}</td>
-                            <td className="px-3 py-3">
-                              {cuenta?.banco ?? "Cuenta no disponible"}
-                            </td>
-                            <td className="px-3 py-3">
-                              {cuenta?.nombre ?? "—"}
-                            </td>
-                            <td className="px-3 py-3">
-                              <Estado estado={movimiento.tipo} />
-                            </td>
-                            <td className="px-3 py-3">
-                              {movimiento.concepto}
-                            </td>
-                            <td className="px-3 py-3 text-right font-medium">
-                              {cuenta
-                                ? formatoMonedaCuenta(
-                                    movimiento.monto,
-                                    cuenta.moneda
-                                  )
-                                : movimiento.monto.toFixed(2)}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {cuentas.map((cuenta) => (
+                        <tr key={cuenta.id} className="border-b last:border-0">
+                          <td className="p-3">{cuenta.banco}</td>
+                          <td className="p-3">{cuenta.nombre || "—"}</td>
+                          <td className="p-3">{cuenta.tipo}</td>
+                          <td className="p-3">{cuenta.titular}</td>
+                          <td className="p-3">{cuenta.moneda}</td>
+                          <td className="p-3 text-right font-semibold">
+                            {dinero(saldoCuenta(cuenta), cuenta.moneda)}
+                          </td>
+                          <td className="p-3">
+                            {cuenta.activa ? "Activa" : "Inactiva"}
+                          </td>
+                          <td className="p-3">
+                            <button
+                              type="button"
+                              className="text-xs font-medium text-blue-700 hover:underline"
+                              disabled={procesando}
+                              onClick={() => cambiarEstadoCuenta(cuenta)}
+                            >
+                              {cuenta.activa ? "Desactivar" : "Activar"}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {cuentas.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-gray-500">
+                            No hay cuentas bancarias registradas.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </Panel>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Campo({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <label className={etiqueta}>{label}</label>
-      {children}
-    </div>
-  );
-}
-
-function Tarjeta({
-  titulo,
-  valor,
-  descripcion,
-}: {
-  titulo: string;
-  valor: string;
-  descripcion: string;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-      <p className="text-sm text-slate-500">{titulo}</p>
-      <p className="mt-3 text-2xl font-semibold tracking-tight text-slate-800">
-        {valor}
-      </p>
-      <p className="mt-2 text-xs text-slate-400">{descripcion}</p>
-    </div>
-  );
-}
-
-function Panel({
-  titulo,
-  children,
-}: {
-  titulo: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5">
-      <h2 className="mb-5 text-base font-semibold text-slate-800">{titulo}</h2>
-      {children}
-    </section>
-  );
-}
-
-function FilaResumen({
-  titulo,
-  valor,
-}: {
-  titulo: string;
-  valor: string;
-}) {
-  return (
-    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-      <span className="text-sm text-slate-600">{titulo}</span>
-      <strong className="text-slate-800">{valor}</strong>
-    </div>
-  );
-}
-
-function Vacio({ mensaje }: { mensaje: string }) {
-  return (
-    <div className="rounded-lg border border-dashed border-slate-200 px-4 py-10 text-center">
-      <p className="text-sm text-slate-500">{mensaje}</p>
-    </div>
-  );
-}
-
-function Estado({ estado }: { estado: string }) {
-  const estilos: Record<string, string> = {
-    Pendiente: "bg-amber-50 text-amber-700",
-    Aprobado: "bg-blue-50 text-blue-700",
-    Pagado: "bg-emerald-50 text-emerald-700",
-    Rechazado: "bg-red-50 text-red-700",
-    Abierto: "bg-blue-50 text-blue-700",
-    Cerrado: "bg-slate-100 text-slate-700",
-    Registrado: "bg-emerald-50 text-emerald-700",
-    Activa: "bg-emerald-50 text-emerald-700",
-    Inactiva: "bg-slate-100 text-slate-600",
-    Depósito: "bg-emerald-50 text-emerald-700",
-    Retiro: "bg-amber-50 text-amber-700",
-  };
-
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${
-        estilos[estado] ?? "bg-slate-100 text-slate-600"
-      }`}
-    >
-      {estado}
-    </span>
-  );
-}
-
-function TablaMovimientos({
-  movimientos,
-}: {
-  movimientos: {
-    id: string;
-    fecha: string;
-    tipo: string;
-    concepto: string;
-    responsable: string;
-    destino: string;
-    monto: number;
-    estado: string;
-  }[];
-}) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[850px] text-left text-sm">
-        <thead>
-          <tr className="border-b border-slate-200 text-slate-500">
-            <th className="px-3 py-3 font-medium">Fecha</th>
-            <th className="px-3 py-3 font-medium">Tipo</th>
-            <th className="px-3 py-3 font-medium">Concepto</th>
-            <th className="px-3 py-3 font-medium">Responsable / origen</th>
-            <th className="px-3 py-3 font-medium">Destino</th>
-            <th className="px-3 py-3 text-right font-medium">Monto</th>
-            <th className="px-3 py-3 font-medium">Estado</th>
-          </tr>
-        </thead>
-        <tbody>
-          {movimientos.map((movimiento) => (
-            <tr key={movimiento.id} className="border-b border-slate-100">
-              <td className="px-3 py-3">{movimiento.fecha}</td>
-              <td className="px-3 py-3">{movimiento.tipo}</td>
-              <td className="px-3 py-3">{movimiento.concepto}</td>
-              <td className="px-3 py-3">{movimiento.responsable}</td>
-              <td className="px-3 py-3">{movimiento.destino}</td>
-              <td className="px-3 py-3 text-right font-medium">
-                {formatoMoneda(movimiento.monto)}
-              </td>
-              <td className="px-3 py-3">
-                <Estado estado={movimiento.estado} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

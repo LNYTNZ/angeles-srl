@@ -1,4 +1,3 @@
-
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -54,10 +53,14 @@ export async function POST(request: NextRequest) {
     if (
       typeof fecha !== "string" ||
       !Number.isFinite(Date.parse(fecha)) ||
-      typeof tipo !== "string" || !tipo.trim() ||
-      typeof concepto !== "string" || !concepto.trim() ||
-      typeof responsable !== "string" || !responsable.trim() ||
-      typeof destino !== "string" || !destino.trim() ||
+      typeof tipo !== "string" ||
+      !tipo.trim() ||
+      typeof concepto !== "string" ||
+      !concepto.trim() ||
+      typeof responsable !== "string" ||
+      !responsable.trim() ||
+      typeof destino !== "string" ||
+      !destino.trim() ||
       typeof monto !== "number" ||
       !Number.isFinite(monto) ||
       monto <= 0 ||
@@ -69,48 +72,104 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (cuentaId !== undefined && cuentaId !== null) {
-      if (typeof cuentaId !== "string" || !cuentaId.trim()) {
-        return NextResponse.json(
-          { mensaje: "La cuenta bancaria no es válida." },
-          { status: 400 }
-        );
-      }
+    const esBancario = destino.trim() === "Cuenta bancaria";
 
-      const cuenta = await prisma.cuentaBancaria.findUnique({
-        where: { id: cuentaId },
-      });
+    if (
+      esBancario &&
+      (typeof cuentaId !== "string" || !cuentaId.trim())
+    ) {
+      return NextResponse.json(
+        { mensaje: "Debes seleccionar la cuenta bancaria de origen." },
+        { status: 400 }
+      );
+    }
 
-      if (!cuenta || !cuenta.activa) {
-        return NextResponse.json(
-          { mensaje: "La cuenta bancaria no existe o está inactiva." },
-          { status: 400 }
-        );
-      }
+    if (
+      cuentaId !== undefined &&
+      cuentaId !== null &&
+      (typeof cuentaId !== "string" || !cuentaId.trim())
+    ) {
+      return NextResponse.json(
+        { mensaje: "La cuenta bancaria no es válida." },
+        { status: 400 }
+      );
     }
 
     const estado =
       autorizacion === "Directo" ? "Pagado" : "Pendiente";
 
-    const egreso = await prisma.egreso.create({
-      data: {
-        fecha: new Date(fecha),
-        tipo: tipo.trim(),
-        concepto: concepto.trim(),
-        responsable: responsable.trim(),
-        destino: destino.trim(),
-        monto,
-        autorizacion,
-        estado,
-        referencia:
-          typeof referencia === "string" ? referencia.trim() || null : null,
-        observaciones:
-          typeof observaciones === "string"
-            ? observaciones.trim() || null
-            : null,
-        cuentaId: cuentaId ?? null,
+    const egreso = await prisma.$transaction(
+      async (tx) => {
+        if (esBancario) {
+          const cuenta = await tx.cuentaBancaria.findUnique({
+            where: { id: cuentaId },
+          });
+
+          if (!cuenta || !cuenta.activa) {
+            throw new Error("CUENTA_NO_DISPONIBLE");
+          }
+
+          if (estado === "Pagado") {
+            const movimientos = await tx.movimientoBancario.findMany({
+              where: { cuentaId },
+              select: { tipo: true, monto: true },
+            });
+
+            const saldoActual = movimientos.reduce(
+              (saldo, movimiento) => {
+                const cantidad = Number(movimiento.monto);
+
+                return movimiento.tipo === "Retiro"
+                  ? saldo - cantidad
+                  : saldo + cantidad;
+              },
+              Number(cuenta.saldoInicial)
+            );
+
+            if (monto > saldoActual) {
+              throw new Error("SALDO_INSUFICIENTE");
+            }
+          }
+        }
+
+        const nuevoEgreso = await tx.egreso.create({
+          data: {
+            fecha: new Date(fecha),
+            tipo: tipo.trim(),
+            concepto: concepto.trim(),
+            responsable: responsable.trim(),
+            destino: destino.trim(),
+            monto,
+            autorizacion,
+            estado,
+            referencia:
+              typeof referencia === "string"
+                ? referencia.trim() || null
+                : null,
+            observaciones:
+              typeof observaciones === "string"
+                ? observaciones.trim() || null
+                : null,
+            cuentaId: esBancario ? cuentaId : null,
+          },
+        });
+
+        if (esBancario && estado === "Pagado") {
+          await tx.movimientoBancario.create({
+            data: {
+              cuentaId,
+              fecha: new Date(fecha),
+              tipo: "Retiro",
+              concepto: `Egreso: ${concepto.trim()}`,
+              monto,
+            },
+          });
+        }
+
+        return nuevoEgreso;
       },
-    });
+      { isolationLevel: "Serializable" }
+    );
 
     return NextResponse.json(
       {
@@ -130,6 +189,22 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === "CUENTA_NO_DISPONIBLE") {
+        return NextResponse.json(
+          { mensaje: "La cuenta bancaria no existe o está inactiva." },
+          { status: 400 }
+        );
+      }
+
+      if (error.message === "SALDO_INSUFICIENTE") {
+        return NextResponse.json(
+          { mensaje: "El egreso supera el saldo disponible de la cuenta." },
+          { status: 400 }
+        );
+      }
+    }
+
     console.error("Error al registrar egreso:", error);
 
     return NextResponse.json(
@@ -155,59 +230,137 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const egreso = await prisma.egreso.findUnique({
-      where: { id },
-    });
+    const resultado = await prisma.$transaction(
+      async (tx) => {
+        const egreso = await tx.egreso.findUnique({
+          where: { id },
+        });
 
-    if (!egreso) {
-      return NextResponse.json(
-        { mensaje: "No se encontró el egreso." },
-        { status: 404 }
-      );
-    }
+        if (!egreso) {
+          throw new Error("EGRESO_NO_ENCONTRADO");
+        }
 
-    let nuevoEstado: string;
+        let nuevoEstado: string;
 
-    if (accion === "aprobar") {
-      if (egreso.estado !== "Pendiente") {
-        return NextResponse.json(
-          { mensaje: "Solo se pueden aprobar egresos pendientes." },
-          { status: 409 }
-        );
-      }
+        if (accion === "aprobar") {
+          if (egreso.estado !== "Pendiente") {
+            throw new Error("ESTADO_NO_VALIDO");
+          }
 
-      nuevoEstado = "Aprobado";
-    } else if (accion === "rechazar") {
-      if (egreso.estado !== "Pendiente") {
-        return NextResponse.json(
-          { mensaje: "Solo se pueden rechazar egresos pendientes." },
-          { status: 409 }
-        );
-      }
+          nuevoEstado = "Aprobado";
+        } else if (accion === "rechazar") {
+          if (egreso.estado !== "Pendiente") {
+            throw new Error("ESTADO_NO_VALIDO");
+          }
 
-      nuevoEstado = "Rechazado";
-    } else {
-      if (egreso.estado !== "Aprobado") {
-        return NextResponse.json(
-          { mensaje: "Solo se pueden pagar egresos aprobados." },
-          { status: 409 }
-        );
-      }
+          nuevoEstado = "Rechazado";
+        } else {
+          if (egreso.estado !== "Aprobado") {
+            throw new Error("ESTADO_NO_VALIDO");
+          }
 
-      nuevoEstado = "Pagado";
-    }
+          nuevoEstado = "Pagado";
 
-    const actualizado = await prisma.egreso.update({
-      where: { id },
-      data: { estado: nuevoEstado },
-    });
+          if (egreso.destino === "Cuenta bancaria") {
+            if (!egreso.cuentaId) {
+              throw new Error("CUENTA_NO_ASIGNADA");
+            }
 
-    return NextResponse.json({
-      id: actualizado.id,
-      estado: actualizado.estado,
-      monto: Number(actualizado.monto),
-    });
+            const cuenta = await tx.cuentaBancaria.findUnique({
+              where: { id: egreso.cuentaId },
+            });
+
+            if (!cuenta || !cuenta.activa) {
+              throw new Error("CUENTA_NO_DISPONIBLE");
+            }
+
+            const movimientos = await tx.movimientoBancario.findMany({
+              where: { cuentaId: egreso.cuentaId },
+              select: { tipo: true, monto: true },
+            });
+
+            const saldoActual = movimientos.reduce(
+              (saldo, movimiento) => {
+                const cantidad = Number(movimiento.monto);
+
+                return movimiento.tipo === "Retiro"
+                  ? saldo - cantidad
+                  : saldo + cantidad;
+              },
+              Number(cuenta.saldoInicial)
+            );
+
+            const monto = Number(egreso.monto);
+
+            if (monto > saldoActual) {
+              throw new Error("SALDO_INSUFICIENTE");
+            }
+
+            await tx.movimientoBancario.create({
+              data: {
+                cuentaId: egreso.cuentaId,
+                fecha: new Date(),
+                tipo: "Retiro",
+                concepto: `Egreso: ${egreso.concepto}`,
+                monto: egreso.monto,
+              },
+            });
+          }
+        }
+
+        const actualizado = await tx.egreso.update({
+          where: { id },
+          data: { estado: nuevoEstado },
+        });
+
+        return {
+          id: actualizado.id,
+          estado: actualizado.estado,
+          monto: Number(actualizado.monto),
+        };
+      },
+      { isolationLevel: "Serializable" }
+    );
+
+    return NextResponse.json(resultado);
   } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === "EGRESO_NO_ENCONTRADO") {
+        return NextResponse.json(
+          { mensaje: "No se encontró el egreso." },
+          { status: 404 }
+        );
+      }
+
+      if (error.message === "ESTADO_NO_VALIDO") {
+        return NextResponse.json(
+          { mensaje: "La operación no corresponde al estado actual del egreso." },
+          { status: 409 }
+        );
+      }
+
+      if (error.message === "CUENTA_NO_ASIGNADA") {
+        return NextResponse.json(
+          { mensaje: "El egreso no tiene una cuenta bancaria asignada." },
+          { status: 400 }
+        );
+      }
+
+      if (error.message === "CUENTA_NO_DISPONIBLE") {
+        return NextResponse.json(
+          { mensaje: "La cuenta bancaria no existe o está inactiva." },
+          { status: 400 }
+        );
+      }
+
+      if (error.message === "SALDO_INSUFICIENTE") {
+        return NextResponse.json(
+          { mensaje: "El egreso supera el saldo disponible de la cuenta." },
+          { status: 400 }
+        );
+      }
+    }
+
     console.error("Error al actualizar egreso:", error);
 
     return NextResponse.json(

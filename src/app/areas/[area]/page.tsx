@@ -23,9 +23,23 @@ const areas: Record<
         descripcion: "Control de disponibilidades y movimientos de dinero.",
         ruta: "caja-bancos",
       },
-      { nombre: "Ingresos y egresos", descripcion: "Registro y seguimiento de operaciones económicas." },
-      { nombre: "Cuentas por cobrar y pagar", descripcion: "Seguimiento de obligaciones y cobros." },
-      { nombre: "Informes financieros", descripcion: "Consulta de resultados e información financiera." },
+      {
+        nombre: "Contabilidad",
+        descripcion: "Plan de cuentas, comprobantes, libros contables y balances.",
+        ruta: "contabilidad",
+      },
+      {
+        nombre: "Ingresos y egresos",
+        descripcion: "Registro y seguimiento de operaciones económicas.",
+      },
+      {
+        nombre: "Cuentas por cobrar y pagar",
+        descripcion: "Seguimiento de obligaciones y cobros.",
+      },
+      {
+        nombre: "Informes financieros",
+        descripcion: "Consulta de resultados e información financiera.",
+      },
     ],
   },
   "comercial-atencion": {
@@ -147,7 +161,9 @@ export default async function AreaPage({
 
               <div className="mt-5 border-t border-slate-100 pt-4">
                 <span className="text-xs font-medium text-slate-400">
-                  {modulo.ruta ? "Abrir módulo →" : "Próximamente disponible"}
+                  {modulo.ruta
+                    ? "Abrir módulo →"
+                    : "Próximamente disponible"}
                 </span>
               </div>
             </>

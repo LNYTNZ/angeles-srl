@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -96,4 +97,125 @@ model MovimientoBancario {
 
   @@index([fecha])
   @@index([cuentaId])
+}
+
+// ==========================================
+// CONTABILIDAD
+// ==========================================
+
+model PlanCuenta {
+  id                 String   @id @default(cuid())
+  codigo             String   @unique
+  nombre             String
+  tipo               String
+  nivel              Int      @default(1)
+  descripcion        String?
+  aceptaMovimientos  Boolean  @default(true)
+  activa             Boolean  @default(true)
+  cuentaPadreId      String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  cuentaPadre PlanCuenta?  @relation("JerarquiaCuentas", fields: [cuentaPadreId], references: [id], onDelete: Restrict)
+  subcuentas  PlanCuenta[] @relation("JerarquiaCuentas")
+  detalles    DetalleComprobante[]
+
+  @@index([nombre])
+  @@index([tipo])
+  @@index([cuentaPadreId])
+  @@index([activa])
+}
+
+model ComprobanteContable {
+  id                String   @id @default(cuid())
+  numero            String   @unique
+  fecha             DateTime
+  tipo              String
+  concepto          String
+  estado            String   @default("Borrador")
+  totalDebe         Decimal  @default(0) @db.Decimal(14, 2)
+  totalHaber        Decimal  @default(0) @db.Decimal(14, 2)
+  origen            String?
+  referenciaOrigen  String?
+  observaciones     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  detalles   DetalleComprobante[]
+  documentos DocumentoContable[]
+
+  @@index([fecha])
+  @@index([estado])
+  @@index([tipo])
+  @@index([origen, referenciaOrigen])
+}
+
+model DetalleComprobante {
+  id             String   @id @default(cuid())
+  comprobanteId  String
+  cuentaId       String
+  descripcion    String?
+  debe           Decimal  @default(0) @db.Decimal(14, 2)
+  haber          Decimal  @default(0) @db.Decimal(14, 2)
+  createdAt      DateTime @default(now())
+
+  comprobante ComprobanteContable @relation(fields: [comprobanteId], references: [id], onDelete: Cascade)
+  cuenta      PlanCuenta          @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
+
+  @@index([comprobanteId])
+  @@index([cuentaId])
+}
+
+// ==========================================
+// DOCUMENTACION CONTABLE
+// ==========================================
+
+model DocumentoContable {
+  id              String   @id @default(cuid())
+  tipo            String
+  numero          String?
+  fechaEmision    DateTime
+  emisor          String?
+  descripcion     String
+  monto           Decimal? @db.Decimal(14, 2)
+  moneda          String   @default("BOB")
+  nombreArchivo   String?
+  rutaArchivo     String?
+  tipoArchivo     String?
+  tamanoArchivo   Int?
+  estado          String   @default("Vigente")
+  observaciones   String?
+  comprobanteId   String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  comprobante ComprobanteContable? @relation(fields: [comprobanteId], references: [id], onDelete: SetNull)
+  adjuntos    DocumentoAdjunto[]
+
+  @@index([fechaEmision])
+  @@index([tipo])
+  @@index([estado])
+  @@index([comprobanteId])
+  @@index([numero])
+}
+
+// ==========================================
+// ARCHIVOS ADJUNTOS DE DOCUMENTACION
+// ==========================================
+
+model DocumentoAdjunto {
+  id               String   @id @default(cuid())
+  documentoId      String
+  nombreOriginal   String
+  nombreAlmacenado String   @unique
+  rutaArchivo      String
+  tipoMime         String
+  extension        String
+  tamanoBytes      Int
+  createdAt        DateTime @default(now())
+
+  documento DocumentoContable @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+
+  @@index([documentoId])
+  @@index([createdAt])
 }
