@@ -11,7 +11,11 @@ function errorRespuesta(mensaje: string, estado = 400) {
 
 function convertirMonto(valor: unknown): number | null {
   const monto = Number(valor);
-  if (!Number.isFinite(monto) || monto < 0) return null;
+
+  if (!Number.isFinite(monto) || monto < 0) {
+    return null;
+  }
+
   return Math.round((monto + Number.EPSILON) * 100) / 100;
 }
 
@@ -34,7 +38,9 @@ async function generarNumero(tx: Prisma.TransactionClient) {
 
 function validarDetalles(detalles: unknown) {
   if (!Array.isArray(detalles) || detalles.length < 2) {
-    return { error: "El comprobante debe tener al menos dos líneas contables." };
+    return {
+      error: "El comprobante debe tener al menos dos líneas contables.",
+    };
   }
 
   let totalDebe = 0;
@@ -44,27 +50,40 @@ function validarDetalles(detalles: unknown) {
 
   for (const detalle of detalles) {
     if (!detalle || typeof detalle !== "object") {
-      return { error: "Una línea del comprobante no es válida." };
+      return {
+        error: "Una línea del comprobante no es válida.",
+      };
     }
 
     const d = detalle as Record<string, unknown>;
+
     const cuentaId = String(d.cuentaId || "");
     const descripcion = String(d.descripcion || "").trim();
     const debe = convertirMonto(d.debe);
     const haber = convertirMonto(d.haber);
 
-    if (!cuentaId) return { error: "Cada línea debe tener una cuenta contable." };
+    if (!cuentaId) {
+      return {
+        error: "Cada línea debe tener una cuenta contable.",
+      };
+    }
 
     if (debe === null || haber === null) {
-      return { error: "Los importes deben ser números iguales o mayores a cero." };
+      return {
+        error: "Los importes deben ser números iguales o mayores a cero.",
+      };
     }
 
     if (debe > 0 && haber > 0) {
-      return { error: "Una línea no puede tener Debe y Haber simultáneamente." };
+      return {
+        error: "Una línea no puede tener Debe y Haber simultáneamente.",
+      };
     }
 
     if (debe === 0 && haber === 0) {
-      return { error: "Cada línea debe tener un importe en Debe o Haber." };
+      return {
+        error: "Cada línea debe tener un importe en Debe o Haber.",
+      };
     }
 
     totalDebe += debe;
@@ -87,7 +106,11 @@ function validarDetalles(detalles: unknown) {
     };
   }
 
-  return { lineas, totalDebe, totalHaber };
+  return {
+    lineas,
+    totalDebe,
+    totalHaber,
+  };
 }
 
 async function validarCuentas(
@@ -97,8 +120,14 @@ async function validarCuentas(
   const ids = [...new Set(detalles.map((d) => d.cuentaId))];
 
   const cuentas = await tx.planCuenta.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, activa: true, aceptaMovimientos: true },
+    where: {
+      id: { in: ids },
+    },
+    select: {
+      id: true,
+      activa: true,
+      aceptaMovimientos: true,
+    },
   });
 
   if (cuentas.length !== ids.length) {
@@ -119,6 +148,7 @@ async function validarCuentas(
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+
     const estado = searchParams.get("estado");
     const tipo = searchParams.get("tipo");
     const busqueda = searchParams.get("busqueda");
@@ -130,8 +160,18 @@ export async function GET(request: NextRequest) {
         ...(busqueda
           ? {
               OR: [
-                { numero: { contains: busqueda, mode: "insensitive" } },
-                { concepto: { contains: busqueda, mode: "insensitive" } },
+                {
+                  numero: {
+                    contains: busqueda,
+                    mode: "insensitive",
+                  },
+                },
+                {
+                  concepto: {
+                    contains: busqueda,
+                    mode: "insensitive",
+                  },
+                },
               ],
             }
           : {}),
@@ -150,13 +190,20 @@ export async function GET(request: NextRequest) {
           },
         },
       },
-      orderBy: [{ fecha: "desc" }, { createdAt: "desc" }],
+      orderBy: [
+        { fecha: "desc" },
+        { createdAt: "desc" },
+      ],
     });
 
     return NextResponse.json(comprobantes);
   } catch (error) {
     console.error("Error al consultar comprobantes:", error);
-    return errorRespuesta("No se pudieron consultar los comprobantes.", 500);
+
+    return errorRespuesta(
+      "No se pudieron consultar los comprobantes.",
+      500,
+    );
   }
 }
 
@@ -205,21 +252,29 @@ export async function POST(request: NextRequest) {
           concepto,
           observaciones: observaciones || null,
           estado: estadoSolicitado,
-          totalDebe: new Prisma.Decimal(validacion.totalDebe.toFixed(2)),
-          totalHaber: new Prisma.Decimal(validacion.totalHaber.toFixed(2)),
+          totalDebe: new Prisma.Decimal(
+            validacion.totalDebe.toFixed(2),
+          ),
+          totalHaber: new Prisma.Decimal(
+            validacion.totalHaber.toFixed(2),
+          ),
           detalles: {
             create: validacion.lineas,
           },
         },
         include: {
           detalles: {
-            include: { cuenta: true },
+            include: {
+              cuenta: true,
+            },
           },
         },
       });
     });
 
-    return NextResponse.json(resultado, { status: 201 });
+    return NextResponse.json(resultado, {
+      status: 201,
+    });
   } catch (error) {
     console.error("Error al registrar comprobante:", error);
 
@@ -238,18 +293,37 @@ export async function PATCH(request: NextRequest) {
     const id = String(datos.id || "");
 
     if (!id) {
-      return errorRespuesta("Falta el identificador del comprobante.");
+      return errorRespuesta(
+        "Falta el identificador del comprobante.",
+      );
     }
 
     const existente = await prisma.comprobanteContable.findUnique({
       where: { id },
-      select: { id: true, estado: true },
+      select: {
+        id: true,
+        estado: true,
+        origen: true,
+        referenciaOrigen: true,
+      },
     });
 
     if (!existente) {
-      return errorRespuesta("El comprobante no existe.", 404);
+      return errorRespuesta(
+        "El comprobante no existe.",
+        404,
+      );
     }
 
+    // Protección de comprobantes generados automáticamente.
+    if (existente.origen !== null) {
+      return errorRespuesta(
+        "Este comprobante fue generado automáticamente y no puede modificarse manualmente.",
+        403,
+      );
+    }
+
+    // Contabilizar un comprobante manual.
     if (datos.accion === "contabilizar") {
       if (existente.estado !== "Borrador") {
         return errorRespuesta(
@@ -259,12 +333,15 @@ export async function PATCH(request: NextRequest) {
 
       const actualizado = await prisma.comprobanteContable.update({
         where: { id },
-        data: { estado: "Contabilizado" },
+        data: {
+          estado: "Contabilizado",
+        },
       });
 
       return NextResponse.json(actualizado);
     }
 
+    // Editar un comprobante manual.
     if (existente.estado !== "Borrador") {
       return errorRespuesta(
         "Solo se pueden editar comprobantes en borrador.",
@@ -277,15 +354,21 @@ export async function PATCH(request: NextRequest) {
     const observaciones = String(datos.observaciones || "").trim();
 
     if (!datos.fecha || Number.isNaN(fecha.getTime())) {
-      return errorRespuesta("La fecha del comprobante no es válida.");
+      return errorRespuesta(
+        "La fecha del comprobante no es válida.",
+      );
     }
 
     if (!TIPOS.includes(tipo)) {
-      return errorRespuesta("El tipo de comprobante no es válido.");
+      return errorRespuesta(
+        "El tipo de comprobante no es válido.",
+      );
     }
 
     if (!concepto) {
-      return errorRespuesta("El concepto es obligatorio.");
+      return errorRespuesta(
+        "El concepto es obligatorio.",
+      );
     }
 
     const validacion = validarDetalles(datos.detalles);
@@ -295,10 +378,33 @@ export async function PATCH(request: NextRequest) {
     }
 
     const actualizado = await prisma.$transaction(async (tx) => {
+      // Volver a comprobar el origen dentro de la transacción.
+      const comprobanteActual = await tx.comprobanteContable.findUnique({
+        where: { id },
+        select: {
+          estado: true,
+          origen: true,
+        },
+      });
+
+      if (!comprobanteActual) {
+        throw new Error("COMPROBANTE_NO_ENCONTRADO");
+      }
+
+      if (comprobanteActual.origen !== null) {
+        throw new Error("COMPROBANTE_AUTOMATICO");
+      }
+
+      if (comprobanteActual.estado !== "Borrador") {
+        throw new Error("COMPROBANTE_NO_EDITABLE");
+      }
+
       await validarCuentas(tx, validacion.lineas);
 
       await tx.detalleComprobante.deleteMany({
-        where: { comprobanteId: id },
+        where: {
+          comprobanteId: id,
+        },
       });
 
       return tx.comprobanteContable.update({
@@ -308,15 +414,21 @@ export async function PATCH(request: NextRequest) {
           tipo,
           concepto,
           observaciones: observaciones || null,
-          totalDebe: new Prisma.Decimal(validacion.totalDebe.toFixed(2)),
-          totalHaber: new Prisma.Decimal(validacion.totalHaber.toFixed(2)),
+          totalDebe: new Prisma.Decimal(
+            validacion.totalDebe.toFixed(2),
+          ),
+          totalHaber: new Prisma.Decimal(
+            validacion.totalHaber.toFixed(2),
+          ),
           detalles: {
             create: validacion.lineas,
           },
         },
         include: {
           detalles: {
-            include: { cuenta: true },
+            include: {
+              cuenta: true,
+            },
           },
         },
       });
@@ -324,6 +436,29 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json(actualizado);
   } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === "COMPROBANTE_AUTOMATICO") {
+        return errorRespuesta(
+          "Este comprobante fue generado automáticamente y no puede modificarse manualmente.",
+          403,
+        );
+      }
+
+      if (error.message === "COMPROBANTE_NO_ENCONTRADO") {
+        return errorRespuesta(
+          "El comprobante no existe.",
+          404,
+        );
+      }
+
+      if (error.message === "COMPROBANTE_NO_EDITABLE") {
+        return errorRespuesta(
+          "Solo se pueden editar comprobantes en borrador.",
+          400,
+        );
+      }
+    }
+
     console.error("Error al actualizar comprobante:", error);
 
     return errorRespuesta(

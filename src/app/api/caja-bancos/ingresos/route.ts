@@ -1,5 +1,149 @@
+
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@/generated/prisma/client";
+
+function claveIngreso(tipo: string) {
+  const claves: Record<string, string> = {
+    Venta: "INGRESO_VENTA",
+    Servicio: "INGRESO_SERVICIO",
+    Préstamo: "PASIVO_PRESTAMO_RECIBIDO",
+    Recuperación: "INGRESO_RECUPERACION",
+    Otro: "INGRESO_OTRO",
+  };
+
+  return claves[tipo] ?? null;
+}
+
+async function obtenerCuentaConfigurada(
+  tx: Prisma.TransactionClient,
+  clave: string,
+) {
+  const configuracion = await tx.configuracionContable.findUnique({
+    where: { clave },
+    include: { cuenta: true },
+  });
+
+  if (
+    !configuracion ||
+    !configuracion.activa ||
+    !configuracion.cuenta.activa ||
+    !configuracion.cuenta.aceptaMovimientos
+  ) {
+    return null;
+  }
+
+  return configuracion.cuenta;
+}
+
+async function generarNumero(tx: Prisma.TransactionClient) {
+  const ultimo = await tx.comprobanteContable.findFirst({
+    orderBy: { createdAt: "desc" },
+    select: { numero: true },
+  });
+
+  const siguiente = ultimo
+    ? Number(ultimo.numero.replace("CC-", "")) + 1
+    : 1;
+
+  if (!Number.isSafeInteger(siguiente) || siguiente < 1) {
+    throw new Error("No se pudo generar la numeración del comprobante.");
+  }
+
+  return `CC-${String(siguiente).padStart(6, "0")}`;
+}
+
+async function generarComprobanteIngreso(
+  tx: Prisma.TransactionClient,
+  ingreso: {
+    id: string;
+    fecha: Date;
+    tipo: string;
+    origen: string;
+    destino: string;
+    monto: Prisma.Decimal;
+    cuentaId: string | null;
+  },
+) {
+  const existente = await tx.comprobanteContable.findFirst({
+    where: {
+      origen: "CajaBancosIngreso",
+      referenciaOrigen: ingreso.id,
+    },
+    select: { id: true },
+  });
+
+  if (existente) return;
+
+  const claveHaber = claveIngreso(ingreso.tipo);
+
+  if (!claveHaber) return;
+
+  const cuentaHaber = await obtenerCuentaConfigurada(tx, claveHaber);
+
+  if (!cuentaHaber) return;
+
+  let cuentaDebe;
+
+  if (ingreso.destino === "Cuenta bancaria") {
+    if (!ingreso.cuentaId) return;
+
+    const cuentaBancaria = await tx.cuentaBancaria.findUnique({
+      where: { id: ingreso.cuentaId },
+      select: { cuentaContableId: true },
+    });
+
+    if (!cuentaBancaria?.cuentaContableId) return;
+
+    cuentaDebe = await tx.planCuenta.findUnique({
+      where: { id: cuentaBancaria.cuentaContableId },
+    });
+  } else {
+    cuentaDebe = await obtenerCuentaConfigurada(tx, "CAJA_PRINCIPAL");
+  }
+
+  if (
+    !cuentaDebe ||
+    !cuentaDebe.activa ||
+    !cuentaDebe.aceptaMovimientos
+  ) {
+    return;
+  }
+
+  const monto = new Prisma.Decimal(ingreso.monto);
+
+  const numero = await generarNumero(tx);
+
+  await tx.comprobanteContable.create({
+    data: {
+      numero,
+      fecha: ingreso.fecha,
+      tipo: "Ingreso",
+      concepto: `Ingreso ${ingreso.tipo}: ${ingreso.origen}`,
+      estado: "Contabilizado",
+      origen: "CajaBancosIngreso",
+      referenciaOrigen: ingreso.id,
+      totalDebe: monto,
+      totalHaber: monto,
+      detalles: {
+        create: [
+          {
+            cuentaId: cuentaDebe.id,
+            descripcion: `Entrada de dinero: ${ingreso.origen}`,
+            debe: monto,
+            haber: new Prisma.Decimal(0),
+          },
+          {
+            cuentaId: cuentaHaber.id,
+            descripcion: `Concepto: ${ingreso.tipo}`,
+            debe: new Prisma.Decimal(0),
+            haber: monto,
+          },
+        ],
+      },
+    },
+  });
+}
 
 export async function GET() {
   try {
@@ -18,14 +162,14 @@ export async function GET() {
         referencia: ingreso.referencia ?? "",
         observaciones: ingreso.observaciones ?? "",
         cuentaId: ingreso.cuentaId,
-      }))
+      })),
     );
   } catch (error) {
     console.error("Error al consultar ingresos:", error);
 
     return NextResponse.json(
       { mensaje: "No se pudieron consultar los ingresos." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -60,7 +204,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         { mensaje: "Los datos del ingreso no son válidos." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -72,7 +216,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         { mensaje: "Debes seleccionar la cuenta bancaria de destino." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -83,7 +227,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         { mensaje: "La cuenta bancaria no es válida." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -130,9 +274,11 @@ export async function POST(request: NextRequest) {
           });
         }
 
+        await generarComprobanteIngreso(tx, nuevoIngreso);
+
         return nuevoIngreso;
       },
-      { isolationLevel: "Serializable" }
+      { isolationLevel: "Serializable" },
     );
 
     return NextResponse.json(
@@ -147,13 +293,13 @@ export async function POST(request: NextRequest) {
         observaciones: ingreso.observaciones ?? "",
         cuentaId: ingreso.cuentaId,
       },
-      { status: 201 }
+      { status: 201 },
     );
   } catch (error) {
     if (error instanceof Error && error.message === "CUENTA_NO_DISPONIBLE") {
       return NextResponse.json(
         { mensaje: "La cuenta bancaria no existe o está inactiva." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -161,7 +307,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
       { mensaje: "No se pudo registrar el ingreso." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

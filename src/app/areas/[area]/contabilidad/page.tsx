@@ -217,6 +217,7 @@ export default function PlanCuentasPage() {
     { nombre: "Libro mayor", ruta: "/libro-mayor" },
     { nombre: "Balance de comprobación", ruta: "/balance-comprobacion" },
     { nombre: "Documentación contable", ruta: "/documentacion" },
+    { nombre: "Configuración contable", ruta: "/configuracion" },
   ];
 
   return (

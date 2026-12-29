@@ -44,6 +44,15 @@ type Arqueo = {
   estado: string;
 };
 
+type CuentaContable = {
+  id: string;
+  codigo: string;
+  nombre: string;
+  tipo: string;
+  activa: boolean;
+  aceptaMovimientos: boolean;
+};
+
 type CuentaBancaria = {
   id: string;
   banco: string;
@@ -54,6 +63,7 @@ type CuentaBancaria = {
   saldoInicial: number;
   activa: boolean;
   estado: string;
+  cuentaContableId: string | null;
 };
 
 type MovimientoBancario = {
@@ -115,7 +125,10 @@ export default function CajaBancosPage() {
   const [egresos, setEgresos] = useState<Egreso[]>([]);
   const [arqueos, setArqueos] = useState<Arqueo[]>([]);
   const [cuentas, setCuentas] = useState<CuentaBancaria[]>([]);
+  const [cuentasContables, setCuentasContables] = useState<CuentaContable[]>([]);
   const [movimientos, setMovimientos] = useState<MovimientoBancario[]>([]);
+
+  const [asociaciones, setAsociaciones] = useState<Record<string, string>>({});
 
   const [cargando, setCargando] = useState(true);
   const [procesando, setProcesando] = useState(false);
@@ -161,6 +174,7 @@ export default function CajaBancosPage() {
     titular: "ÁNGELES S.R.L.",
     moneda: "BOB",
     saldoInicial: "",
+    cuentaContableId: "",
   });
 
   const [nuevoMovimiento, setNuevoMovimiento] = useState({
@@ -178,22 +192,44 @@ export default function CajaBancosPage() {
       "/api/caja-bancos/arqueos",
       "/api/caja-bancos/cuentas",
       "/api/caja-bancos/movimientos-bancarios",
+      "/api/contabilidad/plan-cuentas",
     ];
 
     const respuestas = await Promise.all(
       rutas.map((ruta) => fetch(ruta, { cache: "no-store" }))
     );
 
-    const [datosIngresos, datosEgresos, datosArqueos, datosCuentas, datosMovimientos] =
-      await Promise.all(
-        respuestas.map((respuesta) => leerRespuesta<unknown>(respuesta))
-      );
+    const [
+      datosIngresos,
+      datosEgresos,
+      datosArqueos,
+      datosCuentas,
+      datosMovimientos,
+      datosCuentasContables,
+    ] = await Promise.all(
+      respuestas.map((respuesta) => leerRespuesta<unknown>(respuesta))
+    );
+
+    const cuentasBancarias = datosCuentas as CuentaBancaria[];
 
     setIngresos(datosIngresos as Ingreso[]);
     setEgresos(datosEgresos as Egreso[]);
     setArqueos(datosArqueos as Arqueo[]);
-    setCuentas(datosCuentas as CuentaBancaria[]);
+    setCuentas(cuentasBancarias);
     setMovimientos(datosMovimientos as MovimientoBancario[]);
+    setCuentasContables(datosCuentasContables as CuentaContable[]);
+
+    setAsociaciones((anteriores) => {
+      const nuevas = { ...anteriores };
+
+      for (const cuenta of cuentasBancarias) {
+        if (!(cuenta.id in nuevas)) {
+          nuevas[cuenta.id] = cuenta.cuentaContableId ?? "";
+        }
+      }
+
+      return nuevas;
+    });
   }, []);
 
   useEffect(() => {
@@ -253,6 +289,37 @@ export default function CajaBancosPage() {
   );
 
   const saldoOperativo = ingresosTotales - egresosPagados;
+
+  const cuentasContablesDisponibles = cuentasContables.filter(
+    (cuenta) =>
+      cuenta.activa &&
+      cuenta.aceptaMovimientos &&
+      cuenta.tipo === "Activo"
+  );
+
+  function opcionesContables(cuentaBancariaId?: string) {
+    return cuentasContablesDisponibles.filter((cuenta) => {
+      const vinculadaAotraCuenta = cuentas.some(
+        (bancaria) =>
+          bancaria.id !== cuentaBancariaId &&
+          bancaria.cuentaContableId === cuenta.id
+      );
+
+      return !vinculadaAotraCuenta;
+    });
+  }
+
+  function nombreCuentaContable(cuentaContableId: string | null) {
+    if (!cuentaContableId) return "Sin asociación contable";
+
+    const cuenta = cuentasContables.find(
+      (item) => item.id === cuentaContableId
+    );
+
+    return cuenta
+      ? `${cuenta.codigo} - ${cuenta.nombre}`
+      : "Cuenta contable no disponible";
+  }
 
   function saldoCaja(caja: string, fechaDesde?: string) {
     const entradas = ingresos
@@ -370,14 +437,12 @@ export default function CajaBancosPage() {
   }
 
   async function cambiarEstadoEgreso(item: Egreso, accion: string) {
-    const ok = await ejecutar(
+    return ejecutar(
       "/api/caja-bancos/egresos",
       "PATCH",
       { id: item.id, accion },
       "Estado del egreso actualizado."
     );
-
-    return ok;
   }
 
   async function abrirCaja(e: React.FormEvent<HTMLFormElement>) {
@@ -442,6 +507,7 @@ export default function CajaBancosPage() {
       {
         ...nuevaCuenta,
         saldoInicial: Number(nuevaCuenta.saldoInicial),
+        cuentaContableId: nuevaCuenta.cuentaContableId || null,
       },
       "Cuenta bancaria registrada."
     );
@@ -454,8 +520,29 @@ export default function CajaBancosPage() {
         titular: "ÁNGELES S.R.L.",
         moneda: "BOB",
         saldoInicial: "",
+        cuentaContableId: "",
       });
     }
+  }
+
+  async function guardarAsociacionContable(cuenta: CuentaBancaria) {
+    const cuentaContableId = asociaciones[cuenta.id] || null;
+
+    if (cuentaContableId === cuenta.cuentaContableId) {
+      setMensaje("La asociación contable no tiene cambios.");
+      setError("");
+      return;
+    }
+
+    await ejecutar(
+      "/api/caja-bancos/cuentas",
+      "PATCH",
+      {
+        id: cuenta.id,
+        cuentaContableId,
+      },
+      "Asociación contable actualizada correctamente."
+    );
   }
 
   async function cambiarEstadoCuenta(cuenta: CuentaBancaria) {
@@ -521,9 +608,7 @@ export default function CajaBancosPage() {
     <div className="space-y-6 p-4 md:p-6">
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">
-            Caja y bancos
-          </h1>
+          <h1 className="text-2xl font-bold text-gray-900">Caja y bancos</h1>
           <p className="mt-1 text-sm text-gray-500">
             Administración y control de ingresos, egresos y cuentas bancarias.
           </p>
@@ -720,9 +805,7 @@ export default function CajaBancosPage() {
                     type="date"
                     className={campo}
                     value={ingreso.fecha}
-                    onChange={(e) =>
-                      setIngreso({ ...ingreso, fecha: e.target.value })
-                    }
+                    onChange={(e) => setIngreso({ ...ingreso, fecha: e.target.value })}
                     required
                   />
                 </label>
@@ -732,9 +815,7 @@ export default function CajaBancosPage() {
                   <select
                     className={campo}
                     value={ingreso.tipo}
-                    onChange={(e) =>
-                      setIngreso({ ...ingreso, tipo: e.target.value })
-                    }
+                    onChange={(e) => setIngreso({ ...ingreso, tipo: e.target.value })}
                   >
                     <option>Venta</option>
                     <option>Servicio</option>
@@ -749,9 +830,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={ingreso.origen}
-                    onChange={(e) =>
-                      setIngreso({ ...ingreso, origen: e.target.value })
-                    }
+                    onChange={(e) => setIngreso({ ...ingreso, origen: e.target.value })}
                     placeholder="Cliente, concepto u origen"
                     required
                   />
@@ -763,11 +842,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={ingreso.destino}
                     onChange={(e) =>
-                      setIngreso({
-                        ...ingreso,
-                        destino: e.target.value,
-                        cuentaId: "",
-                      })
+                      setIngreso({ ...ingreso, destino: e.target.value, cuentaId: "" })
                     }
                   >
                     <option>Caja principal</option>
@@ -782,9 +857,7 @@ export default function CajaBancosPage() {
                     <select
                       className={campo}
                       value={ingreso.cuentaId}
-                      onChange={(e) =>
-                        setIngreso({ ...ingreso, cuentaId: e.target.value })
-                      }
+                      onChange={(e) => setIngreso({ ...ingreso, cuentaId: e.target.value })}
                       required
                     >
                       <option value="">Seleccionar cuenta</option>
@@ -805,9 +878,7 @@ export default function CajaBancosPage() {
                     step="0.01"
                     className={campo}
                     value={ingreso.monto}
-                    onChange={(e) =>
-                      setIngreso({ ...ingreso, monto: e.target.value })
-                    }
+                    onChange={(e) => setIngreso({ ...ingreso, monto: e.target.value })}
                     required
                   />
                 </label>
@@ -817,9 +888,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={ingreso.referencia}
-                    onChange={(e) =>
-                      setIngreso({ ...ingreso, referencia: e.target.value })
-                    }
+                    onChange={(e) => setIngreso({ ...ingreso, referencia: e.target.value })}
                   />
                 </label>
 
@@ -829,9 +898,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     rows={2}
                     value={ingreso.observaciones}
-                    onChange={(e) =>
-                      setIngreso({ ...ingreso, observaciones: e.target.value })
-                    }
+                    onChange={(e) => setIngreso({ ...ingreso, observaciones: e.target.value })}
                   />
                 </label>
 
@@ -860,9 +927,7 @@ export default function CajaBancosPage() {
                           <td className="p-3">{item.tipo}</td>
                           <td className="p-3">{item.origen}</td>
                           <td className="p-3">{item.destino}</td>
-                          <td className="p-3 text-right font-medium">
-                            {dinero(item.monto)}
-                          </td>
+                          <td className="p-3 text-right font-medium">{dinero(item.monto)}</td>
                         </tr>
                       ))}
                       {ingresos.length === 0 && (
@@ -890,9 +955,7 @@ export default function CajaBancosPage() {
                     type="date"
                     className={campo}
                     value={egreso.fecha}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, fecha: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, fecha: e.target.value })}
                     required
                   />
                 </label>
@@ -902,9 +965,7 @@ export default function CajaBancosPage() {
                   <select
                     className={campo}
                     value={egreso.tipo}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, tipo: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, tipo: e.target.value })}
                   >
                     <option>Operativo</option>
                     <option>Administrativo</option>
@@ -920,9 +981,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={egreso.concepto}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, concepto: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, concepto: e.target.value })}
                     required
                   />
                 </label>
@@ -932,9 +991,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={egreso.responsable}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, responsable: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, responsable: e.target.value })}
                     required
                   />
                 </label>
@@ -945,11 +1002,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={egreso.destino}
                     onChange={(e) =>
-                      setEgreso({
-                        ...egreso,
-                        destino: e.target.value,
-                        cuentaId: "",
-                      })
+                      setEgreso({ ...egreso, destino: e.target.value, cuentaId: "" })
                     }
                   >
                     <option>Caja principal</option>
@@ -964,9 +1017,7 @@ export default function CajaBancosPage() {
                     <select
                       className={campo}
                       value={egreso.cuentaId}
-                      onChange={(e) =>
-                        setEgreso({ ...egreso, cuentaId: e.target.value })
-                      }
+                      onChange={(e) => setEgreso({ ...egreso, cuentaId: e.target.value })}
                       required
                     >
                       <option value="">Seleccionar cuenta</option>
@@ -987,9 +1038,7 @@ export default function CajaBancosPage() {
                     step="0.01"
                     className={campo}
                     value={egreso.monto}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, monto: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, monto: e.target.value })}
                     required
                   />
                 </label>
@@ -999,9 +1048,7 @@ export default function CajaBancosPage() {
                   <select
                     className={campo}
                     value={egreso.autorizacion}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, autorizacion: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, autorizacion: e.target.value })}
                   >
                     <option>Directo</option>
                     <option>Requiere autorización</option>
@@ -1013,9 +1060,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={egreso.referencia}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, referencia: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, referencia: e.target.value })}
                   />
                 </label>
 
@@ -1025,9 +1070,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     rows={2}
                     value={egreso.observaciones}
-                    onChange={(e) =>
-                      setEgreso({ ...egreso, observaciones: e.target.value })
-                    }
+                    onChange={(e) => setEgreso({ ...egreso, observaciones: e.target.value })}
                   />
                 </label>
 
@@ -1080,9 +1123,7 @@ export default function CajaBancosPage() {
                                     type="button"
                                     className="text-xs font-medium text-blue-700 hover:underline"
                                     disabled={procesando}
-                                    onClick={() =>
-                                      cambiarEstadoEgreso(item, "aprobar")
-                                    }
+                                    onClick={() => cambiarEstadoEgreso(item, "aprobar")}
                                   >
                                     Aprobar
                                   </button>
@@ -1090,9 +1131,7 @@ export default function CajaBancosPage() {
                                     type="button"
                                     className="text-xs font-medium text-red-700 hover:underline"
                                     disabled={procesando}
-                                    onClick={() =>
-                                      cambiarEstadoEgreso(item, "rechazar")
-                                    }
+                                    onClick={() => cambiarEstadoEgreso(item, "rechazar")}
                                   >
                                     Rechazar
                                   </button>
@@ -1103,17 +1142,13 @@ export default function CajaBancosPage() {
                                   type="button"
                                   className="text-xs font-medium text-green-700 hover:underline"
                                   disabled={procesando}
-                                  onClick={() =>
-                                    cambiarEstadoEgreso(item, "pagar")
-                                  }
+                                  onClick={() => cambiarEstadoEgreso(item, "pagar")}
                                 >
                                   Registrar pago
                                 </button>
                               )}
                               {item.estado === "Rechazado" && (
-                                <span className="text-xs text-gray-400">
-                                  Sin acciones
-                                </span>
+                                <span className="text-xs text-gray-400">Sin acciones</span>
                               )}
                             </div>
                           </td>
@@ -1144,10 +1179,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={nuevoMovimiento.cuentaId}
                     onChange={(e) =>
-                      setNuevoMovimiento({
-                        ...nuevoMovimiento,
-                        cuentaId: e.target.value,
-                      })
+                      setNuevoMovimiento({ ...nuevoMovimiento, cuentaId: e.target.value })
                     }
                     required
                   >
@@ -1167,10 +1199,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={nuevoMovimiento.fecha}
                     onChange={(e) =>
-                      setNuevoMovimiento({
-                        ...nuevoMovimiento,
-                        fecha: e.target.value,
-                      })
+                      setNuevoMovimiento({ ...nuevoMovimiento, fecha: e.target.value })
                     }
                     required
                   />
@@ -1182,10 +1211,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={nuevoMovimiento.tipo}
                     onChange={(e) =>
-                      setNuevoMovimiento({
-                        ...nuevoMovimiento,
-                        tipo: e.target.value,
-                      })
+                      setNuevoMovimiento({ ...nuevoMovimiento, tipo: e.target.value })
                     }
                   >
                     <option>Depósito</option>
@@ -1199,10 +1225,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={nuevoMovimiento.concepto}
                     onChange={(e) =>
-                      setNuevoMovimiento({
-                        ...nuevoMovimiento,
-                        concepto: e.target.value,
-                      })
+                      setNuevoMovimiento({ ...nuevoMovimiento, concepto: e.target.value })
                     }
                     required
                   />
@@ -1217,10 +1240,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={nuevoMovimiento.monto}
                     onChange={(e) =>
-                      setNuevoMovimiento({
-                        ...nuevoMovimiento,
-                        monto: e.target.value,
-                      })
+                      setNuevoMovimiento({ ...nuevoMovimiento, monto: e.target.value })
                     }
                     required
                   />
@@ -1299,9 +1319,7 @@ export default function CajaBancosPage() {
                   <select
                     className={campo}
                     value={apertura.caja}
-                    onChange={(e) =>
-                      setApertura({ ...apertura, caja: e.target.value })
-                    }
+                    onChange={(e) => setApertura({ ...apertura, caja: e.target.value })}
                   >
                     <option>Caja principal</option>
                     <option>Caja secundaria</option>
@@ -1314,10 +1332,7 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={apertura.responsableApertura}
                     onChange={(e) =>
-                      setApertura({
-                        ...apertura,
-                        responsableApertura: e.target.value,
-                      })
+                      setApertura({ ...apertura, responsableApertura: e.target.value })
                     }
                     required
                   />
@@ -1331,16 +1346,12 @@ export default function CajaBancosPage() {
                     step="0.01"
                     className={campo}
                     value={apertura.saldoInicial}
-                    onChange={(e) =>
-                      setApertura({ ...apertura, saldoInicial: e.target.value })
-                    }
+                    onChange={(e) => setApertura({ ...apertura, saldoInicial: e.target.value })}
                     required
                   />
                 </div>
 
-                <button className={boton} disabled={procesando}>
-                  Abrir caja
-                </button>
+                <button className={boton} disabled={procesando}>Abrir caja</button>
               </form>
 
               <div className={tarjeta}>
@@ -1353,22 +1364,15 @@ export default function CajaBancosPage() {
                       item.caja,
                       item.fechaApertura.slice(0, 10)
                     );
-                    const esperado =
-                      Number(item.saldoInicial) + movimientosCaja;
+                    const esperado = Number(item.saldoInicial) + movimientosCaja;
 
                     return (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-gray-200 p-4"
-                      >
+                      <div key={item.id} className="rounded-lg border border-gray-200 p-4">
                         <div className="flex flex-wrap justify-between gap-3">
                           <div>
-                            <h3 className="font-semibold text-gray-900">
-                              {item.caja}
-                            </h3>
+                            <h3 className="font-semibold text-gray-900">{item.caja}</h3>
                             <p className="mt-1 text-xs text-gray-500">
-                              Apertura:{" "}
-                              {new Date(item.fechaApertura).toLocaleString("es-BO")}
+                              Apertura: {new Date(item.fechaApertura).toLocaleString("es-BO")}
                             </p>
                             <p className="text-xs text-gray-500">
                               Responsable: {item.responsableApertura}
@@ -1388,9 +1392,7 @@ export default function CajaBancosPage() {
                         <div className="mt-4 grid gap-3 sm:grid-cols-3">
                           <div className="rounded-lg bg-gray-50 p-3">
                             <p className="text-xs text-gray-500">Saldo inicial</p>
-                            <p className="font-semibold">
-                              {dinero(item.saldoInicial)}
-                            </p>
+                            <p className="font-semibold">{dinero(item.saldoInicial)}</p>
                           </div>
                           <div className="rounded-lg bg-gray-50 p-3">
                             <p className="text-xs text-gray-500">Saldo esperado</p>
@@ -1426,18 +1428,12 @@ export default function CajaBancosPage() {
                                 className={campo}
                                 value={cierre[item.id] || ""}
                                 onChange={(e) =>
-                                  setCierre({
-                                    ...cierre,
-                                    [item.id]: e.target.value,
-                                  })
+                                  setCierre({ ...cierre, [item.id]: e.target.value })
                                 }
                                 required
                               />
                             </label>
-                            <button
-                              className={boton}
-                              disabled={procesando}
-                            >
+                            <button className={boton} disabled={procesando}>
                               Cerrar y registrar arqueo
                             </button>
                           </form>
@@ -1446,8 +1442,7 @@ export default function CajaBancosPage() {
                         {item.estado === "Cerrado" && (
                           <p className="mt-3 text-sm text-gray-500">
                             Contado: {dinero(Number(item.dineroContado || 0))}
-                            {" · "}Responsable de cierre:{" "}
-                            {item.responsableCierre || "—"}
+                            {" · "}Responsable de cierre: {item.responsableCierre || "—"}
                           </p>
                         )}
                       </div>
@@ -1479,9 +1474,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={nuevaCuenta.banco}
-                    onChange={(e) =>
-                      setNuevaCuenta({ ...nuevaCuenta, banco: e.target.value })
-                    }
+                    onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, banco: e.target.value })}
                     required
                   />
                 </label>
@@ -1491,9 +1484,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={nuevaCuenta.nombre}
-                    onChange={(e) =>
-                      setNuevaCuenta({ ...nuevaCuenta, nombre: e.target.value })
-                    }
+                    onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, nombre: e.target.value })}
                     placeholder="Ej. Cuenta principal"
                   />
                 </label>
@@ -1503,9 +1494,7 @@ export default function CajaBancosPage() {
                   <select
                     className={campo}
                     value={nuevaCuenta.tipo}
-                    onChange={(e) =>
-                      setNuevaCuenta({ ...nuevaCuenta, tipo: e.target.value })
-                    }
+                    onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, tipo: e.target.value })}
                   >
                     <option>Caja de ahorro</option>
                     <option>Cuenta corriente</option>
@@ -1518,9 +1507,7 @@ export default function CajaBancosPage() {
                   <input
                     className={campo}
                     value={nuevaCuenta.titular}
-                    onChange={(e) =>
-                      setNuevaCuenta({ ...nuevaCuenta, titular: e.target.value })
-                    }
+                    onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, titular: e.target.value })}
                     required
                   />
                 </label>
@@ -1530,9 +1517,7 @@ export default function CajaBancosPage() {
                   <select
                     className={campo}
                     value={nuevaCuenta.moneda}
-                    onChange={(e) =>
-                      setNuevaCuenta({ ...nuevaCuenta, moneda: e.target.value })
-                    }
+                    onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, moneda: e.target.value })}
                   >
                     <option value="BOB">Bolivianos (BOB)</option>
                     <option value="USD">Dólares (USD)</option>
@@ -1548,16 +1533,35 @@ export default function CajaBancosPage() {
                     className={campo}
                     value={nuevaCuenta.saldoInicial}
                     onChange={(e) =>
-                      setNuevaCuenta({
-                        ...nuevaCuenta,
-                        saldoInicial: e.target.value,
-                      })
+                      setNuevaCuenta({ ...nuevaCuenta, saldoInicial: e.target.value })
                     }
                     required
                   />
                 </label>
 
-                <div className="md:col-span-3">
+                <label className="block text-sm md:col-span-2">
+                  Cuenta contable asociada (opcional)
+                  <select
+                    className={campo}
+                    value={nuevaCuenta.cuentaContableId}
+                    onChange={(e) =>
+                      setNuevaCuenta({ ...nuevaCuenta, cuentaContableId: e.target.value })
+                    }
+                  >
+                    <option value="">Sin asociación contable</option>
+                    {opcionesContables().map((cuenta) => (
+                      <option key={cuenta.id} value={cuenta.id}>
+                        {cuenta.codigo} - {cuenta.nombre}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="mt-1 block text-xs text-gray-500">
+                    Solo aparecen cuentas de Activo activas que aceptan movimientos
+                    y que no están vinculadas a otra cuenta bancaria.
+                  </span>
+                </label>
+
+                <div className="flex items-end">
                   <button className={boton} disabled={procesando}>
                     Registrar cuenta
                   </button>
@@ -1578,13 +1582,14 @@ export default function CajaBancosPage() {
                         <th className="p-3">Titular</th>
                         <th className="p-3">Moneda</th>
                         <th className="p-3 text-right">Saldo calculado</th>
+                        <th className="p-3">Cuenta contable</th>
                         <th className="p-3">Estado</th>
                         <th className="p-3">Acción</th>
                       </tr>
                     </thead>
                     <tbody>
                       {cuentas.map((cuenta) => (
-                        <tr key={cuenta.id} className="border-b last:border-0">
+                        <tr key={cuenta.id} className="border-b last:border-0 align-top">
                           <td className="p-3">{cuenta.banco}</td>
                           <td className="p-3">{cuenta.nombre || "—"}</td>
                           <td className="p-3">{cuenta.tipo}</td>
@@ -1592,6 +1597,41 @@ export default function CajaBancosPage() {
                           <td className="p-3">{cuenta.moneda}</td>
                           <td className="p-3 text-right font-semibold">
                             {dinero(saldoCuenta(cuenta), cuenta.moneda)}
+                          </td>
+                          <td className="min-w-64 p-3">
+                            <select
+                              className={campo}
+                              value={asociaciones[cuenta.id] ?? cuenta.cuentaContableId ?? ""}
+                              onChange={(e) =>
+                                setAsociaciones({
+                                  ...asociaciones,
+                                  [cuenta.id]: e.target.value,
+                                })
+                              }
+                              disabled={procesando}
+                            >
+                              <option value="">Sin asociación contable</option>
+                              {opcionesContables(cuenta.id).map((contable) => (
+                                <option key={contable.id} value={contable.id}>
+                                  {contable.codigo} - {contable.nombre}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="mt-1 text-xs text-gray-500">
+                              Actual: {nombreCuentaContable(cuenta.cuentaContableId)}
+                            </p>
+                            <button
+                              type="button"
+                              className="mt-2 text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                              disabled={
+                                procesando ||
+                                (asociaciones[cuenta.id] ?? cuenta.cuentaContableId ?? "") ===
+                                  (cuenta.cuentaContableId ?? "")
+                              }
+                              onClick={() => guardarAsociacionContable(cuenta)}
+                            >
+                              Guardar asociación
+                            </button>
                           </td>
                           <td className="p-3">
                             {cuenta.activa ? "Activa" : "Inactiva"}
@@ -1610,7 +1650,7 @@ export default function CajaBancosPage() {
                       ))}
                       {cuentas.length === 0 && (
                         <tr>
-                          <td colSpan={8} className="p-6 text-center text-gray-500">
+                          <td colSpan={9} className="p-6 text-center text-gray-500">
                             No hay cuentas bancarias registradas.
                           </td>
                         </tr>

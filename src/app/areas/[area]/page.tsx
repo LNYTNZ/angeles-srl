@@ -1,4 +1,4 @@
-
+﻿
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -16,7 +16,8 @@ const areas: Record<
 > = {
   "administracion-finanzas": {
     nombre: "Administración y Finanzas",
-    descripcion: "Control administrativo, financiero y económico de ÁNGELES S.R.L.",
+    descripcion:
+      "Control administrativo, financiero y económico de ÁNGELES S.R.L.",
     modulos: [
       {
         nombre: "Caja y bancos",
@@ -25,7 +26,8 @@ const areas: Record<
       },
       {
         nombre: "Contabilidad",
-        descripcion: "Plan de cuentas, comprobantes, libros contables y balances.",
+        descripcion:
+          "Plan de cuentas, comprobantes, libros contables y balances.",
         ruta: "contabilidad",
       },
       {
@@ -42,54 +44,136 @@ const areas: Record<
       },
     ],
   },
+
   "comercial-atencion": {
     nombre: "Comercial y Atención al Cliente",
-    descripcion: "Gestión de ventas, clientes, pedidos y actividad comercial.",
+    descripcion:
+      "Gestión de ventas, clientes, pedidos y actividad comercial.",
     modulos: [
       { nombre: "Ventas", descripcion: "Registro y consulta de ventas." },
-      { nombre: "Clientes", descripcion: "Administración de información de clientes." },
-      { nombre: "Pedidos", descripcion: "Control de solicitudes y pedidos." },
-      { nombre: "Precios", descripcion: "Consulta y administración de precios." },
+      {
+        nombre: "Clientes",
+        descripcion: "Administración de información de clientes.",
+      },
+      {
+        nombre: "Pedidos",
+        descripcion: "Control de solicitudes y pedidos.",
+      },
+      {
+        nombre: "Precios",
+        descripcion: "Consulta y administración de precios.",
+      },
     ],
   },
+
   "operaciones-logistica": {
     nombre: "Operaciones y Logística",
-    descripcion: "Control de inventarios, almacenamiento, transporte y distribución.",
+    descripcion:
+      "Control de inventarios, almacenamiento, transporte y distribución.",
     modulos: [
-      { nombre: "Inventarios", descripcion: "Control de existencias y movimientos." },
-      { nombre: "Almacén", descripcion: "Control de entradas, salidas y disponibilidad." },
-      { nombre: "Distribución", descripcion: "Planificación y seguimiento de entregas." },
-      { nombre: "Camiones", descripcion: "Control operativo de vehículos." },
+      {
+        nombre: "Inventarios",
+        descripcion:
+          "Control centralizado de garrafas GLP de 10 kg: llenas, vacías y observadas, con registro de movimientos.",
+        ruta: "inventarios",
+      },
+      {
+        nombre: "Almacén",
+        descripcion:
+          "Recepción, almacenamiento, organización física y despacho de garrafas.",
+      },
+      {
+        nombre: "Distribución",
+        descripcion:
+          "Planificación y seguimiento de viajes, entregas, intercambios y devoluciones.",
+        ruta: "distribucion",
+      },
+      {
+        nombre: "Camiones",
+        descripcion:
+          "Registro de vehículos, capacidades, conductores, documentación y mantenimiento.",
+      },
     ],
   },
+
   "recursos-humanos": {
     nombre: "Recursos Humanos",
     descripcion: "Administración del personal y gestión laboral.",
     modulos: [
-      { nombre: "Personal", descripcion: "Registro y administración de trabajadores." },
-      { nombre: "Asistencia", descripcion: "Control de asistencia y horarios." },
-      { nombre: "Planillas", descripcion: "Gestión de remuneraciones y planillas." },
-      { nombre: "Documentación", descripcion: "Archivo de documentos del personal." },
+      {
+        nombre: "Personal",
+        descripcion: "Registro y administración de trabajadores.",
+        ruta: "personal",
+      },
+      {
+        nombre: "Asistencia",
+        descripcion:
+          "Control de asistencia, atrasos, ausencias y horarios.",
+        ruta: "asistencia",
+      },
+      {
+        nombre: "Planillas",
+        descripcion: "Gestión de remuneraciones y planillas.",
+        ruta: "planillas",
+      },
+      {
+        nombre: "Documentación",
+        descripcion: "Archivo y seguimiento de documentos del personal.",
+        ruta: "documentacion",
+      },
     ],
   },
+
   "seguridad-legal": {
     nombre: "Seguridad Operativa y Legal",
-    descripcion: "Seguimiento de seguridad, cumplimiento y documentación legal.",
+    descripcion:
+      "Seguimiento de seguridad, cumplimiento y documentación legal.",
     modulos: [
-      { nombre: "Seguridad operativa", descripcion: "Control de condiciones de seguridad." },
-      { nombre: "Inspecciones", descripcion: "Registro y seguimiento de inspecciones." },
-      { nombre: "Documentación legal", descripcion: "Organización de documentos y requisitos legales." },
-      { nombre: "Incidentes", descripcion: "Registro y seguimiento de incidentes." },
+      {
+        nombre: "Seguridad operativa",
+        descripcion:
+          "Registro y control de camiones, instalaciones, equipos y condiciones de seguridad.",
+        ruta: "seguridad-operativa",
+      },
+      {
+        nombre: "Inspecciones",
+        descripcion: "Registro y seguimiento de inspecciones.",
+        ruta: "inspecciones",
+      },
+      {
+        nombre: "Documentación legal",
+        descripcion: "Organización de documentos y requisitos legales.",
+        ruta: "documentacion-legal",
+      },
+      {
+        nombre: "Incidentes",
+        descripcion: "Registro y seguimiento de incidentes.",
+        ruta: "incidentes",
+      },
     ],
   },
+
   "gerencia-general": {
     nombre: "Gerencia General",
-    descripcion: "Supervisión integral y seguimiento del desempeño empresarial.",
+    descripcion:
+      "Supervisión integral y seguimiento del desempeño empresarial.",
     modulos: [
-      { nombre: "Indicadores", descripcion: "Consulta de indicadores generales." },
-      { nombre: "Reportes", descripcion: "Informes consolidados de la empresa." },
-      { nombre: "Seguimiento", descripcion: "Supervisión de actividades y resultados." },
-      { nombre: "Decisiones", descripcion: "Información de apoyo para decisiones gerenciales." },
+      {
+        nombre: "Indicadores",
+        descripcion: "Consulta de indicadores generales.",
+      },
+      {
+        nombre: "Reportes",
+        descripcion: "Informes consolidados de la empresa.",
+      },
+      {
+        nombre: "Seguimiento",
+        descripcion: "Supervisión de actividades y resultados.",
+      },
+      {
+        nombre: "Decisiones",
+        descripcion: "Información de apoyo para decisiones gerenciales.",
+      },
     ],
   },
 };

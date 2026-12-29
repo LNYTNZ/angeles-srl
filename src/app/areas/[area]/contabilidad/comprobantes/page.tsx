@@ -35,6 +35,8 @@ type Comprobante = {
   estado: string;
   totalDebe: number | string;
   totalHaber: number | string;
+  origen?: string | null;
+  referenciaOrigen?: string | null;
   observaciones?: string | null;
   detalles: Detalle[];
 };
@@ -65,6 +67,21 @@ function nuevaLinea(): Detalle {
   };
 }
 
+function esAutomatico(comprobante: Comprobante) {
+  return Boolean(comprobante.origen);
+}
+
+function nombreOrigen(origen?: string | null) {
+  switch (origen) {
+    case "CajaBancosIngreso":
+      return "Caja y Bancos · Ingreso";
+    case "CajaBancosEgreso":
+      return "Caja y Bancos · Egreso";
+    default:
+      return origen || "Origen automático";
+  }
+}
+
 export default function ComprobantesPage() {
   const [cuentas, setCuentas] = useState<Cuenta[]>([]);
   const [comprobantes, setComprobantes] = useState<Comprobante[]>([]);
@@ -86,6 +103,7 @@ export default function ComprobantesPage() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroTipo, setFiltroTipo] = useState("Todos");
   const [filtroEstado, setFiltroEstado] = useState("Todos");
+  const [filtroOrigen, setFiltroOrigen] = useState("Todos");
   const [detalleAbierto, setDetalleAbierto] = useState<string | null>(null);
 
   const cuentasDisponibles = useMemo(
@@ -170,9 +188,27 @@ export default function ComprobantesPage() {
         filtroEstado === "Todos" ||
         comprobante.estado === filtroEstado;
 
-      return coincideBusqueda && coincideTipo && coincideEstado;
+      const automatico = esAutomatico(comprobante);
+
+      const coincideOrigen =
+        filtroOrigen === "Todos" ||
+        (filtroOrigen === "Automatico" && automatico) ||
+        (filtroOrigen === "Manual" && !automatico);
+
+      return (
+        coincideBusqueda &&
+        coincideTipo &&
+        coincideEstado &&
+        coincideOrigen
+      );
     });
-  }, [comprobantes, busqueda, filtroTipo, filtroEstado]);
+  }, [
+    comprobantes,
+    busqueda,
+    filtroTipo,
+    filtroEstado,
+    filtroOrigen,
+  ]);
 
   function actualizarLinea(
     indice: number,
@@ -214,6 +250,11 @@ export default function ComprobantesPage() {
   }
 
   function editarComprobante(comprobante: Comprobante) {
+    if (esAutomatico(comprobante)) {
+      setError("Los comprobantes automáticos no pueden editarse manualmente.");
+      return;
+    }
+
     if (comprobante.estado !== "Borrador") {
       setError("Solo se pueden editar comprobantes en borrador.");
       return;
@@ -343,6 +384,11 @@ export default function ComprobantesPage() {
   }
 
   async function contabilizar(comprobante: Comprobante) {
+    if (esAutomatico(comprobante)) {
+      setError("Los comprobantes automáticos ya son contabilizados por el sistema.");
+      return;
+    }
+
     const confirmado = window.confirm(
       `¿Confirmas contabilizar el comprobante ${comprobante.numero}? Después de contabilizarlo ya no podrá editarse.`,
     );
@@ -686,7 +732,7 @@ export default function ComprobantesPage() {
             </p>
           </div>
 
-          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-4">
             <input
               type="search"
               value={busqueda}
@@ -717,6 +763,16 @@ export default function ComprobantesPage() {
               <option value="Borrador">Borrador</option>
               <option value="Contabilizado">Contabilizado</option>
             </select>
+
+            <select
+              value={filtroOrigen}
+              onChange={(e) => setFiltroOrigen(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="Todos">Todos los orígenes</option>
+              <option value="Manual">Manuales</option>
+              <option value="Automatico">Automáticos</option>
+            </select>
           </div>
 
           {cargando ? (
@@ -734,154 +790,181 @@ export default function ComprobantesPage() {
             </div>
           ) : (
             <div className="space-y-3">
-              {comprobantesFiltrados.map((comprobante) => (
-                <div
-                  key={comprobante.id}
-                  className="overflow-hidden rounded-lg border border-slate-200"
-                >
-                  <div className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-center">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-[#1b3445]">
-                          {comprobante.numero}
-                        </span>
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                            comprobante.estado === "Contabilizado"
-                              ? "bg-green-100 text-green-800"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
+              {comprobantesFiltrados.map((comprobante) => {
+                const automatico = esAutomatico(comprobante);
+
+                return (
+                  <div
+                    key={comprobante.id}
+                    className="overflow-hidden rounded-lg border border-slate-200"
+                  >
+                    <div className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-center">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-[#1b3445]">
+                            {comprobante.numero}
+                          </span>
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                              comprobante.estado === "Contabilizado"
+                                ? "bg-green-100 text-green-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {comprobante.estado}
+                          </span>
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                              automatico
+                                ? "bg-blue-100 text-blue-800"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {automatico ? "Automático" : "Manual"}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 font-medium text-slate-700">
+                          {comprobante.concepto}
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          {new Date(comprobante.fecha).toLocaleDateString("es-BO")}{" "}
+                          · {comprobante.tipo}
+                        </p>
+
+                        {automatico && (
+                          <p className="mt-1 text-xs font-medium text-blue-700">
+                            Origen: {nombreOrigen(comprobante.origen)}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4 text-sm lg:min-w-64">
+                        <div>
+                          <p className="text-xs text-slate-500">Debe</p>
+                          <p className="font-bold text-[#1b3445]">
+                            Bs {formatoMonto(comprobante.totalDebe)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-slate-500">Haber</p>
+                          <p className="font-bold text-[#1b3445]">
+                            Bs {formatoMonto(comprobante.totalHaber)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDetalleAbierto(
+                              detalleAbierto === comprobante.id
+                                ? null
+                                : comprobante.id,
+                            )
+                          }
+                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         >
-                          {comprobante.estado}
-                        </span>
-                      </div>
+                          {detalleAbierto === comprobante.id
+                            ? "Ocultar detalle"
+                            : "Ver detalle"}
+                        </button>
 
-                      <p className="mt-1 font-medium text-slate-700">
-                        {comprobante.concepto}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {new Date(comprobante.fecha).toLocaleDateString("es-BO")}{" "}
-                        · {comprobante.tipo}
-                      </p>
+                        {!automatico && comprobante.estado === "Borrador" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => editarComprobante(comprobante)}
+                              className="rounded-lg border border-[#9b8350] px-3 py-2 text-xs font-semibold text-[#806a3d] hover:bg-amber-50"
+                            >
+                              Editar
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => contabilizar(comprobante)}
+                              className="rounded-lg bg-[#1b3445] px-3 py-2 text-xs font-semibold text-white hover:bg-[#294b62]"
+                            >
+                              Contabilizar
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4 text-sm lg:min-w-64">
-                      <div>
-                        <p className="text-xs text-slate-500">Debe</p>
-                        <p className="font-bold text-[#1b3445]">
-                          Bs {formatoMonto(comprobante.totalDebe)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">Haber</p>
-                        <p className="font-bold text-[#1b3445]">
-                          Bs {formatoMonto(comprobante.totalHaber)}
-                        </p>
-                      </div>
-                    </div>
+                    {detalleAbierto === comprobante.id && (
+                      <div className="border-t border-slate-200 bg-slate-50 p-4">
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[600px] text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-slate-300 text-xs uppercase text-slate-500">
+                                <th className="px-3 py-2">Cuenta</th>
+                                <th className="px-3 py-2">Descripción</th>
+                                <th className="px-3 py-2 text-right">Debe</th>
+                                <th className="px-3 py-2 text-right">Haber</th>
+                              </tr>
+                            </thead>
 
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDetalleAbierto(
-                            detalleAbierto === comprobante.id
-                              ? null
-                              : comprobante.id,
-                          )
-                        }
-                        className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        {detalleAbierto === comprobante.id
-                          ? "Ocultar detalle"
-                          : "Ver detalle"}
-                      </button>
+                            <tbody>
+                              {comprobante.detalles.map((detalle, indice) => (
+                                <tr
+                                  key={detalle.id || indice}
+                                  className="border-b border-slate-200"
+                                >
+                                  <td className="px-3 py-2">
+                                    <span className="font-semibold text-[#1b3445]">
+                                      {detalle.cuenta?.codigo || ""}
+                                    </span>
+                                    {" - "}
+                                    {detalle.cuenta?.nombre || "Cuenta"}
+                                  </td>
 
-                      {comprobante.estado === "Borrador" && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => editarComprobante(comprobante)}
-                            className="rounded-lg border border-[#9b8350] px-3 py-2 text-xs font-semibold text-[#806a3d] hover:bg-amber-50"
-                          >
-                            Editar
-                          </button>
+                                  <td className="px-3 py-2 text-slate-600">
+                                    {detalle.descripcion || "—"}
+                                  </td>
 
-                          <button
-                            type="button"
-                            onClick={() => contabilizar(comprobante)}
-                            className="rounded-lg bg-[#1b3445] px-3 py-2 text-xs font-semibold text-white hover:bg-[#294b62]"
-                          >
-                            Contabilizar
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                                  <td className="px-3 py-2 text-right">
+                                    {formatoMonto(detalle.debe)}
+                                  </td>
 
-                  {detalleAbierto === comprobante.id && (
-                    <div className="border-t border-slate-200 bg-slate-50 p-4">
-                      <div className="overflow-x-auto">
-                        <table className="w-full min-w-[600px] text-left text-sm">
-                          <thead>
-                            <tr className="border-b border-slate-300 text-xs uppercase text-slate-500">
-                              <th className="px-3 py-2">Cuenta</th>
-                              <th className="px-3 py-2">Descripción</th>
-                              <th className="px-3 py-2 text-right">Debe</th>
-                              <th className="px-3 py-2 text-right">Haber</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {comprobante.detalles.map((detalle, indice) => (
-                              <tr
-                                key={detalle.id || indice}
-                                className="border-b border-slate-200"
-                              >
-                                <td className="px-3 py-2">
-                                  <span className="font-semibold text-[#1b3445]">
-                                    {detalle.cuenta?.codigo || ""}
-                                  </span>
-                                  {" - "}
-                                  {detalle.cuenta?.nombre || "Cuenta"}
+                                  <td className="px-3 py-2 text-right">
+                                    {formatoMonto(detalle.haber)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+
+                            <tfoot>
+                              <tr className="font-bold text-[#1b3445]">
+                                <td colSpan={2} className="px-3 py-3">
+                                  TOTALES
                                 </td>
-                                <td className="px-3 py-2 text-slate-600">
-                                  {detalle.descripcion || "—"}
+                                <td className="px-3 py-3 text-right">
+                                  {formatoMonto(comprobante.totalDebe)}
                                 </td>
-                                <td className="px-3 py-2 text-right">
-                                  {formatoMonto(detalle.debe)}
-                                </td>
-                                <td className="px-3 py-2 text-right">
-                                  {formatoMonto(detalle.haber)}
+                                <td className="px-3 py-3 text-right">
+                                  {formatoMonto(comprobante.totalHaber)}
                                 </td>
                               </tr>
-                            ))}
-                          </tbody>
-                          <tfoot>
-                            <tr className="font-bold text-[#1b3445]">
-                              <td colSpan={2} className="px-3 py-3">
-                                TOTALES
-                              </td>
-                              <td className="px-3 py-3 text-right">
-                                {formatoMonto(comprobante.totalDebe)}
-                              </td>
-                              <td className="px-3 py-3 text-right">
-                                {formatoMonto(comprobante.totalHaber)}
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
+                            </tfoot>
+                          </table>
+                        </div>
 
-                      {comprobante.observaciones && (
-                        <p className="mt-3 text-sm text-slate-600">
-                          <strong>Observaciones:</strong>{" "}
-                          {comprobante.observaciones}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
+                        {comprobante.observaciones && (
+                          <p className="mt-3 text-sm text-slate-600">
+                            <strong>Observaciones:</strong>{" "}
+                            {comprobante.observaciones}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 

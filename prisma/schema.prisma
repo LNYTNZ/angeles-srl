@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -23,6 +22,9 @@ model CuentaBancaria {
   ingresos    Ingreso[]
   egresos     Egreso[]
   movimientos MovimientoBancario[]
+
+  cuentaContableId String?     @unique
+  cuentaContable   PlanCuenta? @relation("CuentaContableBancaria", fields: [cuentaContableId], references: [id], onDelete: SetNull)
 }
 
 model Ingreso {
@@ -104,21 +106,24 @@ model MovimientoBancario {
 // ==========================================
 
 model PlanCuenta {
-  id                 String   @id @default(cuid())
-  codigo             String   @unique
-  nombre             String
-  tipo               String
-  nivel              Int      @default(1)
-  descripcion        String?
-  aceptaMovimientos  Boolean  @default(true)
-  activa             Boolean  @default(true)
-  cuentaPadreId      String?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                String   @id @default(cuid())
+  codigo            String   @unique
+  nombre            String
+  tipo              String
+  nivel             Int      @default(1)
+  descripcion       String?
+  aceptaMovimientos Boolean  @default(true)
+  activa            Boolean  @default(true)
+  cuentaPadreId     String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  cuentaPadre PlanCuenta?  @relation("JerarquiaCuentas", fields: [cuentaPadreId], references: [id], onDelete: Restrict)
-  subcuentas  PlanCuenta[] @relation("JerarquiaCuentas")
+  cuentaPadre PlanCuenta?          @relation("JerarquiaCuentas", fields: [cuentaPadreId], references: [id], onDelete: Restrict)
+  subcuentas  PlanCuenta[]         @relation("JerarquiaCuentas")
   detalles    DetalleComprobante[]
+
+  cuentaBancaria  CuentaBancaria?         @relation("CuentaContableBancaria")
+  configuraciones ConfiguracionContable[]
 
   @@index([nombre])
   @@index([tipo])
@@ -127,19 +132,19 @@ model PlanCuenta {
 }
 
 model ComprobanteContable {
-  id                String   @id @default(cuid())
-  numero            String   @unique
-  fecha             DateTime
-  tipo              String
-  concepto          String
-  estado            String   @default("Borrador")
-  totalDebe         Decimal  @default(0) @db.Decimal(14, 2)
-  totalHaber        Decimal  @default(0) @db.Decimal(14, 2)
-  origen            String?
-  referenciaOrigen  String?
-  observaciones     String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id               String   @id @default(cuid())
+  numero           String   @unique
+  fecha            DateTime
+  tipo             String
+  concepto         String
+  estado           String   @default("Borrador")
+  totalDebe        Decimal  @default(0) @db.Decimal(14, 2)
+  totalHaber       Decimal  @default(0) @db.Decimal(14, 2)
+  origen           String?
+  referenciaOrigen String?
+  observaciones    String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   detalles   DetalleComprobante[]
   documentos DocumentoContable[]
@@ -151,13 +156,13 @@ model ComprobanteContable {
 }
 
 model DetalleComprobante {
-  id             String   @id @default(cuid())
-  comprobanteId  String
-  cuentaId       String
-  descripcion    String?
-  debe           Decimal  @default(0) @db.Decimal(14, 2)
-  haber          Decimal  @default(0) @db.Decimal(14, 2)
-  createdAt      DateTime @default(now())
+  id            String   @id @default(cuid())
+  comprobanteId String
+  cuentaId      String
+  descripcion   String?
+  debe          Decimal  @default(0) @db.Decimal(14, 2)
+  haber         Decimal  @default(0) @db.Decimal(14, 2)
+  createdAt     DateTime @default(now())
 
   comprobante ComprobanteContable @relation(fields: [comprobanteId], references: [id], onDelete: Cascade)
   cuenta      PlanCuenta          @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
@@ -171,23 +176,23 @@ model DetalleComprobante {
 // ==========================================
 
 model DocumentoContable {
-  id              String   @id @default(cuid())
-  tipo            String
-  numero          String?
-  fechaEmision    DateTime
-  emisor          String?
-  descripcion     String
-  monto           Decimal? @db.Decimal(14, 2)
-  moneda          String   @default("BOB")
-  nombreArchivo   String?
-  rutaArchivo     String?
-  tipoArchivo     String?
-  tamanoArchivo   Int?
-  estado          String   @default("Vigente")
-  observaciones   String?
-  comprobanteId   String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id            String   @id @default(cuid())
+  tipo          String
+  numero        String?
+  fechaEmision  DateTime
+  emisor        String?
+  descripcion   String
+  monto         Decimal? @db.Decimal(14, 2)
+  moneda        String   @default("BOB")
+  nombreArchivo String?
+  rutaArchivo   String?
+  tipoArchivo   String?
+  tamanoArchivo Int?
+  estado        String   @default("Vigente")
+  observaciones String?
+  comprobanteId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   comprobante ComprobanteContable? @relation(fields: [comprobanteId], references: [id], onDelete: SetNull)
   adjuntos    DocumentoAdjunto[]
@@ -218,4 +223,481 @@ model DocumentoAdjunto {
 
   @@index([documentoId])
   @@index([createdAt])
+}
+
+// ==========================================
+// CONFIGURACION CONTABLE
+// ==========================================
+
+model ConfiguracionContable {
+  id          String   @id @default(cuid())
+  clave       String   @unique
+  nombre      String
+  descripcion String?
+  cuentaId    String
+  activa      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  cuenta PlanCuenta @relation(fields: [cuentaId], references: [id], onDelete: Restrict)
+
+  @@index([cuentaId])
+  @@index([activa])
+}
+
+// ==========================================
+// RECURSOS HUMANOS
+// ==========================================
+
+model Empleado {
+  id            String   @id @default(cuid())
+  ci            String?  @unique
+  nombres       String
+  apellidos     String
+  telefono      String?
+  correo        String?
+  cargo         String
+  area          String
+  fechaIngreso  DateTime @default(now())
+  salarioBasico Decimal? @db.Decimal(14, 2)
+  estado        String   @default("Activo")
+  observaciones String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  asistencias        Asistencia[]
+  planillas          Planilla[]
+  documentos         DocumentoEmpleado[]
+  viajesDistribucion ViajeDistribucion[]
+
+  @@index([nombres, apellidos])
+  @@index([cargo])
+  @@index([area])
+  @@index([estado])
+}
+
+model Asistencia {
+  id            String    @id @default(cuid())
+  empleadoId    String
+  fecha         DateTime  @db.Date
+  horaEntrada   DateTime?
+  horaSalida    DateTime?
+  estado        String    @default("Presente")
+  observaciones String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  empleado Empleado @relation(fields: [empleadoId], references: [id], onDelete: Cascade)
+
+  @@unique([empleadoId, fecha])
+  @@index([fecha])
+  @@index([estado])
+}
+
+model Planilla {
+  id         String @id @default(cuid())
+  empleadoId String
+  mes        Int
+  anio       Int
+
+  salarioBasico  Decimal @db.Decimal(14, 2)
+  bonos          Decimal @default(0) @db.Decimal(14, 2)
+  descuentos     Decimal @default(0) @db.Decimal(14, 2)
+  liquidoPagable Decimal @db.Decimal(14, 2)
+
+  estado        String    @default("Pendiente")
+  fechaPago     DateTime?
+  observaciones String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  empleado Empleado @relation(fields: [empleadoId], references: [id], onDelete: Cascade)
+
+  @@unique([empleadoId, mes, anio])
+  @@index([mes, anio])
+  @@index([estado])
+}
+
+model DocumentoEmpleado {
+  id               String    @id @default(cuid())
+  empleadoId       String
+  tipo             String
+  titulo           String
+  descripcion      String?
+  fechaEmision     DateTime?
+  fechaVencimiento DateTime?
+  estado           String    @default("Vigente")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  empleado Empleado                   @relation(fields: [empleadoId], references: [id], onDelete: Cascade)
+  adjuntos DocumentoEmpleadoAdjunto[]
+
+  @@index([empleadoId])
+  @@index([tipo])
+  @@index([estado])
+  @@index([fechaVencimiento])
+}
+
+model DocumentoEmpleadoAdjunto {
+  id               String   @id @default(cuid())
+  documentoId      String
+  nombreOriginal   String
+  nombreAlmacenado String   @unique
+  rutaArchivo      String
+  tipoMime         String
+  extension        String
+  tamanoBytes      Int
+  createdAt        DateTime @default(now())
+
+  documento DocumentoEmpleado @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+
+  @@index([documentoId])
+}
+
+// ==========================================
+// SEGURIDAD OPERATIVA Y LEGAL
+// ==========================================
+
+// ACTIVOS OPERATIVOS: VEHÍCULOS, INSTALACIONES Y EQUIPOS
+
+model ActivoOperativo {
+  id            String  @id @default(cuid())
+  codigo        String  @unique
+  tipo          String
+  nombre        String
+  placa         String? @unique
+  marca         String?
+  modelo        String?
+  ubicacion     String?
+  descripcion   String?
+  estado        String  @default("Activo")
+  observaciones String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  controles           ControlSeguridad[]
+  inspecciones        Inspeccion[]
+  documentos          DocumentoLegal[]
+  incidentes          Incidente[]
+  movimientosGarrafas MovimientoGarrafas[]
+  viajesDistribucion  ViajeDistribucion[]
+
+  @@index([tipo])
+  @@index([estado])
+  @@index([nombre])
+}
+
+// CONTROLES DE SEGURIDAD
+
+model ControlSeguridad {
+  id               String    @id @default(cuid())
+  activoId         String?
+  categoria        String
+  elemento         String
+  descripcion      String
+  responsable      String?
+  fechaControl     DateTime
+  proximoControl   DateTime?
+  resultado        String    @default("Pendiente")
+  estado           String    @default("Pendiente")
+  observaciones    String?
+  accionCorrectiva String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  activo   ActivoOperativo?   @relation(fields: [activoId], references: [id], onDelete: SetNull)
+  adjuntos AdjuntoSeguridad[]
+
+  @@index([activoId])
+  @@index([categoria])
+  @@index([fechaControl])
+  @@index([estado])
+}
+
+// INSPECCIONES OPERATIVAS
+
+model Inspeccion {
+  id                  String    @id @default(cuid())
+  activoId            String?
+  numero              String    @unique
+  tipo                String
+  fecha               DateTime
+  inspector           String
+  resultado           String    @default("Pendiente")
+  estado              String    @default("Pendiente")
+  observaciones       String?
+  hallazgos           String?
+  accionesCorrectivas String?
+  fechaSeguimiento    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  activo   ActivoOperativo?   @relation(fields: [activoId], references: [id], onDelete: SetNull)
+  adjuntos AdjuntoSeguridad[]
+
+  @@index([activoId])
+  @@index([fecha])
+  @@index([resultado])
+  @@index([estado])
+}
+
+// DOCUMENTACIÓN LEGAL
+
+model DocumentoLegal {
+  id               String    @id @default(cuid())
+  activoId         String?
+  tipo             String
+  numero           String?
+  titulo           String
+  entidadEmisora   String?
+  responsable      String?
+  fechaEmision     DateTime?
+  fechaVencimiento DateTime?
+  estado           String    @default("Vigente")
+  descripcion      String?
+  observaciones    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  activo   ActivoOperativo?   @relation(fields: [activoId], references: [id], onDelete: SetNull)
+  adjuntos AdjuntoSeguridad[]
+
+  @@index([activoId])
+  @@index([tipo])
+  @@index([numero])
+  @@index([estado])
+  @@index([fechaVencimiento])
+}
+
+// INCIDENTES Y ACCIDENTES
+
+model Incidente {
+  id                  String    @id @default(cuid())
+  activoId            String?
+  numero              String    @unique
+  tipo                String
+  gravedad            String
+  fecha               DateTime
+  lugar               String
+  personaReporta      String
+  descripcion         String
+  causas              String?
+  consecuencias       String?
+  medidasAdoptadas    String?
+  accionesCorrectivas String?
+  responsable         String?
+  fechaSeguimiento    DateTime?
+  estado              String    @default("Abierto")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  activo   ActivoOperativo?   @relation(fields: [activoId], references: [id], onDelete: SetNull)
+  adjuntos AdjuntoSeguridad[]
+
+  @@index([activoId])
+  @@index([fecha])
+  @@index([tipo])
+  @@index([gravedad])
+  @@index([estado])
+}
+
+// ARCHIVOS ADJUNTOS DE SEGURIDAD Y LEGAL
+
+model AdjuntoSeguridad {
+  id               String @id @default(cuid())
+  nombreOriginal   String
+  nombreAlmacenado String @unique
+  rutaArchivo      String
+  tipoMime         String
+  extension        String
+  tamanoBytes      Int
+
+  controlId        String?
+  inspeccionId     String?
+  documentoLegalId String?
+  incidenteId      String?
+
+  createdAt DateTime @default(now())
+
+  control        ControlSeguridad? @relation(fields: [controlId], references: [id], onDelete: Cascade)
+  inspeccion     Inspeccion?       @relation(fields: [inspeccionId], references: [id], onDelete: Cascade)
+  documentoLegal DocumentoLegal?   @relation(fields: [documentoLegalId], references: [id], onDelete: Cascade)
+  incidente      Incidente?        @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
+
+  @@index([controlId])
+  @@index([inspeccionId])
+  @@index([documentoLegalId])
+  @@index([incidenteId])
+  @@index([createdAt])
+}
+
+// INVENTARIO CENTRAL DE GARRAFAS DE GLP DE 10 KG
+
+model InventarioGarrafas {
+  id         String   @id @default("principal")
+  llenas     Int      @default(0)
+  vacias     Int      @default(0)
+  observadas Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+// HISTORIAL DE MOVIMIENTOS DE GARRAFAS
+
+model MovimientoGarrafas {
+  id             String   @id @default(cuid())
+  tipoMovimiento String
+  estadoOrigen   String?
+  estadoDestino  String?
+  cantidad       Int
+  fecha          DateTime
+  responsable    String
+  referencia     String?
+  observaciones  String?
+
+  activoId            String?
+  registroAlmacen     RegistroAlmacen?
+  entregaDistribucion EntregaDistribucion? @relation(fields: [entregaDistribucionId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  activo                ActivoOperativo? @relation(fields: [activoId], references: [id], onDelete: SetNull)
+  entregaDistribucionId String?
+
+  @@index([tipoMovimiento])
+  @@index([fecha])
+  @@index([estadoOrigen])
+  @@index([estadoDestino])
+  @@index([activoId])
+}
+
+// REGISTROS OPERATIVOS DE ALMACÉN
+
+model RegistroAlmacen {
+  id            String   @id @default(cuid())
+  tipoRegistro  String
+  fecha         DateTime
+  responsable   String
+  ubicacion     String?
+  referencia    String?
+  observaciones String?
+
+  // Datos exclusivos del control físico
+  cantidadLlenas     Int?
+  cantidadVacias     Int?
+  cantidadObservadas Int?
+
+  // Cantidad de garrafas recibidas o despachadas
+  cantidad       Int?
+  estadoGarrafas String?
+
+  // Relación opcional con un movimiento del inventario central
+  movimientoId String? @unique
+
+  movimiento MovimientoGarrafas? @relation(fields: [movimientoId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tipoRegistro])
+  @@index([fecha])
+  @@index([responsable])
+}
+
+// CLIENTES DE DISTRIBUCIÓN
+
+model ClienteDistribucion {
+  id            String  @id @default(cuid())
+  nombre        String
+  ciNit         String?
+  telefono      String?
+  direccion     String?
+  zona          String?
+  referencia    String?
+  observaciones String?
+  estado        String  @default("Activo")
+
+  entregas EntregaDistribucion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([nombre])
+  @@index([telefono])
+  @@index([estado])
+  @@index([zona])
+}
+
+// VIAJES DE DISTRIBUCIÓN
+
+model ViajeDistribucion {
+  id              String    @id @default(cuid())
+  codigo          String    @unique
+  fechaProgramada DateTime
+  fechaInicio     DateTime?
+  fechaFin        DateTime?
+  origen          String?
+  destino         String?
+  estado          String    @default("Programado")
+  observaciones   String?
+
+  camionId    String
+  conductorId String?
+
+  camion    ActivoOperativo @relation(fields: [camionId], references: [id])
+  conductor Empleado?       @relation(fields: [conductorId], references: [id])
+
+  entregas EntregaDistribucion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([fechaProgramada])
+  @@index([estado])
+  @@index([camionId])
+  @@index([conductorId])
+}
+
+// ENTREGAS DE DISTRIBUCIÓN
+
+model EntregaDistribucion {
+  id               String    @id @default(cuid())
+  codigo           String    @unique
+  fechaProgramada  DateTime?
+  fechaEntrega     DateTime?
+  direccionEntrega String?
+  zona             String?
+  tipoOperacion    String
+  estado           String    @default("Pendiente")
+
+  cantidadEntregada Int @default(0)
+  cantidadRecibida  Int @default(0)
+  cantidadDevuelta  Int @default(0)
+
+  observaciones String?
+
+  clienteId String
+  viajeId   String?
+
+  cliente ClienteDistribucion @relation(fields: [clienteId], references: [id])
+  viaje   ViajeDistribucion?  @relation(fields: [viajeId], references: [id])
+
+  movimientos MovimientoGarrafas[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([fechaProgramada])
+  @@index([fechaEntrega])
+  @@index([estado])
+  @@index([tipoOperacion])
+  @@index([clienteId])
+  @@index([viajeId])
 }
